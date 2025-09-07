@@ -20,6 +20,11 @@ typedef struct {
     int tiempo_aging;
 } t_config_master;
 
+typedef struct {
+    int client_id;
+    int socket_conn;
+} t_client_connection;
+
 t_config_master* cargar_configuracion(char* path_config);
 
 #endif /* MASTER_H */

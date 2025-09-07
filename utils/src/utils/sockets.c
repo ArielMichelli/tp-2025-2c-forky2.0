@@ -60,7 +60,8 @@ int create_connection(t_log *logger, char *port, char *ip)
     }
 
     freeaddrinfo(serverinfo);
-    log_info(logger, " (SOCKET): Conexión establecida. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
+    log_info(logger, "    (SOCKET): Módulo %sConectado exitosamente!%s. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
+             COLOR_DEBUG, COLOR_RESET,
              COLOR_LIGHT_GRAY, COLOR_RESET, ip,
              COLOR_LIGHT_GRAY, COLOR_RESET, port,
              COLOR_LIGHT_GRAY, COLOR_RESET, socket_cliente, COLOR_RESET);
@@ -102,8 +103,8 @@ int listen_server(t_log *logger, int connection, char *module)
     int client = wait_custommer(logger, connection);
     if (client != -1)
     {
-        log_info(logger, " (SOCKET): Módulo '%s' conectado %scliente=%s%d%s.",
-                 module, COLOR_LIGHT_GRAY, COLOR_RESET, client, COLOR_RESET);
+        log_info(logger, "      (SOCKET): Módulo '%s'. %sConectado exitosamente!%s %scliente=%s%d%s.",
+                 module, COLOR_DEBUG, COLOR_RESET,COLOR_LIGHT_GRAY, COLOR_RESET, client, COLOR_RESET);
     }
     else
     {
@@ -180,7 +181,7 @@ int start_server(t_log *logger, char *ip, char *puerto)
         return -1;
     }
 
-    log_info(logger, " (SOCKET): Escuchando conexiones %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
+    log_info(logger, "      (SOCKET): Escuchando conexiones. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",t
              COLOR_LIGHT_GRAY, COLOR_RESET, ip,
              COLOR_LIGHT_GRAY, COLOR_RESET, puerto,
              COLOR_LIGHT_GRAY, COLOR_RESET, socket_servidor, COLOR_RESET);
@@ -191,8 +192,7 @@ int start_server(t_log *logger, char *ip, char *puerto)
 
 bool is_connection_active(t_log *logger, int socket_fd)
 {
-    if (socket_fd < 0)
-    {
+    if (socket_fd < 0) {
         log_debug(logger, " (SOCKET): Verificación de estado en descriptor inválido.");
         return false;
     }
@@ -201,17 +201,13 @@ bool is_connection_active(t_log *logger, int socket_fd)
     int flags = MSG_PEEK | MSG_DONTWAIT;
     int result = recv(socket_fd, &buffer, 1, flags);
 
-    if (result == 0)
-    {
-        log_warning(logger, " (SOCKET): Conexión cerrada por el peer. %ssocket=%s%d",
+    if (result == 0) {
+        log_warning(logger, " (SOCKET): No se puede establecer si la conexión esta activa. %ssocket=%s%d",
                     COLOR_LIGHT_GRAY, COLOR_RESET, socket_fd);
         return false;
-    }
-    else if (result < 0)
-    {
-        if (errno == EAGAIN || errno == EWOULDBLOCK)
-        {
-            return true; /* no hay datos pero sigue vivo */
+    } else if (result < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return true; /* Socket sigue vivo */
         }
 
         log_error(logger, " (SOCKET): Error al verificar conexión activa. %ssocket=%d %serror=%s%s",
@@ -222,4 +218,3 @@ bool is_connection_active(t_log *logger, int socket_fd)
 
     return true;
 }
-

@@ -155,10 +155,11 @@ static void _logger_write(t_log *logger, t_log_level level, const char *msg, t_m
 
     switch (level)
     {
-    case LOG_LEVEL_INFO:    log_info(logger, "   %s", final_msg); break;
-    case LOG_LEVEL_DEBUG:   log_debug(logger, "  %s", final_msg); break;
-    case LOG_LEVEL_WARNING: log_warning(logger, "%s", final_msg); break;
-    case LOG_LEVEL_TRACE:   log_trace(logger, "  %s", final_msg); break;
+
+    case LOG_LEVEL_INFO:    log_info(logger, "      %s", final_msg); break;
+    case LOG_LEVEL_DEBUG:   log_debug(logger, "     %s", final_msg); break;
+    case LOG_LEVEL_WARNING: log_warning(logger, "   %s", final_msg); break;
+    case LOG_LEVEL_TRACE:   log_trace(logger, "     %s", final_msg); break;
     case LOG_LEVEL_ERROR:
     {
         const char *file_str = metadata->file ? metadata->file : "?";

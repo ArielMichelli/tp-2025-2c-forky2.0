@@ -35,10 +35,12 @@ int main(int argc, char *argv[])
 
     // Me intento conectar al modulo master
     int master_conn = connect_master_server(logger, config);
-    if (master_conn < 0) return EXIT_FAILURE;
+    if (master_conn < 0)
+        return EXIT_FAILURE;
 
     // Espero respuestas del modulo master
-    while (is_master_server_active(logger, master_conn)) {
+    while (is_master_server_active(logger, master_conn))
+    {
         /*
         TODO:
         Dentro de este while valida que la conection con el master este activa
@@ -48,6 +50,8 @@ int main(int argc, char *argv[])
         - Realizar acciones con el master.
         - Cortar la conection manualmente si lo amerita.
         */
+
+        usleep(1000000); // REMOVER: Esto es para no saturar la CPU ;) 1.000.000 microsegundos = 1 segundo
     }
 
     // Me desconecto del modulo master
