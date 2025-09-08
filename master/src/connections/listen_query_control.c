@@ -1,5 +1,9 @@
 #include "./connections.h"
 #include <fcntl.h>
+#include <pthread.h>
+#include <errno.h>
+
+pthread_mutex_t clientes_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 int create_query_controls_server(t_log *logger, t_config_master *config) {
     if (!logger || !config) return -1;
@@ -20,56 +24,68 @@ t_client_connection* accept_query_controls_client(t_log *logger, int server_sock
 {
     if (!logger || !clientes || !next_id || server_socket < 0) return NULL;
 
-    // Non-blocking accept
     struct sockaddr_in dir_cliente;
     socklen_t tam_dir = sizeof(dir_cliente);
     int client_fd = accept(server_socket, (struct sockaddr*)&dir_cliente, &tam_dir);
     if (client_fd < 0) {
-        return NULL; // No hay cliente nuevo
+        return NULL;
     }
 
-    // Crear estructura de cliente
     t_client_connection *cliente = malloc(sizeof(t_client_connection));
     cliente->client_id = (*next_id)++;
     cliente->socket_conn = client_fd;
 
-    // Agregar a lista de clientes
+    pthread_mutex_lock(&clientes_mutex);
     list_add(clientes, cliente);
+    pthread_mutex_unlock(&clientes_mutex);
 
     t_metadata *meta = metadata_create(LOG_SOCKET);
-    metadata_add(meta, "client_id", string_from_format("%d", cliente->client_id));
-    metadata_add(meta, "client_socket", string_from_format("%d", cliente->socket_conn));
-    logger_info(logger, "Cliente conectado a query_controls.", meta);
+    metadata_add(meta, "id", string_from_format("%d", cliente->client_id));
+    metadata_add(meta, "socket", string_from_format("%d", cliente->socket_conn));
+    logger_info(logger, "Nuevo cliente fue \x1b[32mConectado exitosamente!\x1b[0m.", meta);
     metadata_clear(meta);
 
     return cliente;
 }
 
-void check_queries_connections(t_log *logger, t_metadata *meta_socket, t_list *clientes) {
-    if (!logger || !clientes) return;
+// === HILO DE MONITOREO ===
 
-    t_list *clientes_a_eliminar = list_create();
+typedef struct {
+    t_log* logger;
+    t_list* clientes;
+} check_conn_args_t;
 
-    for (int i = 0; i < list_size(clientes); i++) {
-        t_client_connection *cliente = list_get(clientes, i);
-        if (!cliente) continue;
+void* check_queries_connections_thread(void* arg) {
+    check_conn_args_t* args = (check_conn_args_t*)arg;
+    t_log* logger = args->logger;
+    t_list* clientes = args->clientes;
 
-        if (!is_connection_active(logger, cliente->socket_conn)) {
-            t_metadata *meta = metadata_create(LOG_SOCKET);
-            metadata_add(meta, "client_id", string_from_format("%d", cliente->client_id));
-            metadata_add(meta, "client_socket", string_from_format("%d", cliente->socket_conn));
-            logger_warning(logger, "Se desconecto un cliente.", meta);
-            metadata_clear(meta);
-            destroy_connection(logger, &cliente->socket_conn);
-            list_add(clientes_a_eliminar, cliente);
+    while (true) {
+        usleep(500000); // 0.5s
+
+        pthread_mutex_lock(&clientes_mutex);
+        for (int i = 0; i < list_size(clientes); i++) {
+            t_client_connection* cliente = list_get(clientes, i);
+            if (!is_connection_active(logger, cliente->socket_conn)) {
+                close(cliente->socket_conn);
+                list_remove(clientes, i);
+                free(cliente);
+                i--;
+            }
         }
+        pthread_mutex_unlock(&clientes_mutex);
     }
 
-    for (int i = 0; i < list_size(clientes_a_eliminar); i++) {
-        t_client_connection *c = list_get(clientes_a_eliminar, i);
-        list_remove_element(clientes, c);
-        free(c);
-    }
+    free(arg);
+    return NULL;
+}
 
-    list_destroy(clientes_a_eliminar);
+void launch_check_queries_connections_thread(t_log* logger, t_list* clientes) {
+    check_conn_args_t* args = malloc(sizeof(check_conn_args_t));
+    args->logger = logger;
+    args->clientes = clientes;
+
+    pthread_t thread;
+    pthread_create(&thread, NULL, check_queries_connections_thread, args);
+    pthread_detach(thread);
 }
