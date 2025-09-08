@@ -77,7 +77,7 @@ void destroy_connection(t_log *logger, int *socket_fd)
         return;
     }
 
-    log_warning(logger, "   (SOCKET): Conexión cerrada. %ssocket=%s%d%s",
+    log_warning(logger, "   (SOCKET): La conexión fue cerrada exitosamente!. %ssocket=%s%d%s",
                 COLOR_LIGHT_GRAY, COLOR_RESET, *socket_fd, COLOR_RESET);
     close(*socket_fd);
     *socket_fd = -1;

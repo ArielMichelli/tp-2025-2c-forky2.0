@@ -48,13 +48,6 @@ t_client_connection* accept_query_controls_client(t_log *logger, int server_sock
     return cliente;
 }
 
-// === HILO DE MONITOREO ===
-
-typedef struct {
-    t_log* logger;
-    t_list* clientes;
-} check_conn_args_t;
-
 void* check_queries_connections_thread(void* arg) {
     check_conn_args_t* args = (check_conn_args_t*)arg;
     t_log* logger = args->logger;

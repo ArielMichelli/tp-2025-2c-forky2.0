@@ -20,7 +20,6 @@ int connect_master_server(t_log *logger, t_config_query_control *config)
     return server;
 }
 
-// Ahora recibe int, no puntero
 void disconnect_master_server(t_log *logger, t_metadata *meta_socket, int master_conn)
 {
     if (master_conn < 0) {
@@ -28,7 +27,7 @@ void disconnect_master_server(t_log *logger, t_metadata *meta_socket, int master
         return;
     }
 
-    destroy_connection(logger, &master_conn); // acá sí paso dirección porque destroy cierra y pone -1
+    destroy_connection(logger, &master_conn);
 }
 
 bool is_master_server_active(t_log *logger, int master_conn)
