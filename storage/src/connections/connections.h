@@ -4,6 +4,8 @@
 #include <commons/log.h>
 #include <stdint.h>
 
+void loop_aceptar_workers(int server_fd, uint32_t block_size);
+
 int create_storage_server(t_log *logger, int listen_port);
 
 int accept_worker_client(t_log *logger, int server_fd);
