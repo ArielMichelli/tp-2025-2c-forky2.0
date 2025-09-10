@@ -30,4 +30,7 @@ t_config_worker* cargar_configuracion(char* path_config);
 void liberar_configuracion(t_config_worker* config);
 void procesar_query(char* query_path);
 
+// Incluir funciones de conexión
+#include "connections/connections.h"
+
 #endif /* WORKER_H */

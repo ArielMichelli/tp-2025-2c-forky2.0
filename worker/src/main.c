@@ -99,11 +99,19 @@ int main(int argc, char* argv[]) {
     log_info(logger, "  - Path scripts: %s", config->path_scripts);
     log_info(logger, "  - Log level: %s", config->log_level);
     
-    // HACER ==> Conectar al Master (pendiente implementar con shared conexiones)
-    log_info(logger, "HACER ==> Conectar al Master en %s:%d", config->ip_master, config->puerto_master);
+    // Conectar al Storage
+    log_info(logger, "Intentando conectar al Storage en %s:%d", config->ip_storage, config->puerto_storage);
+    int storage_conn = connect_storage_server(logger, config);
     
-    // HACER ==> Conectar al Storage (pendiente implementar con shared conexiones)
-    log_info(logger, "HACER ==> Conectar al Storage en %s:%d", config->ip_storage, config->puerto_storage);
+    if (storage_conn < 0) {
+        log_error(logger, "No se pudo conectar al Storage. Worker finalizado.");
+        liberar_configuracion(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+    
+    // HACER ==> Conectar al Master (pendiente implementar)
+    log_info(logger, "HACER ==> Conectar al Master en %s:%d", config->ip_master, config->puerto_master);
     
     // HACER ==> Inicializar memoria del Worker
     log_info(logger, "HACER ==> Inicializar memoria de %d KB con algoritmo %s", 
@@ -115,19 +123,16 @@ int main(int argc, char* argv[]) {
     // HACER ==> Loop principal - escuchar asignaciones de queries del Master
     log_info(logger, "HACER ==> Esperar asignaciones de queries del Master...");
     
-    // ==> ACA HAY QUE CODEAR EL BUCLE PRINCIPAL
     // Placeholder para el loop principal
-    /*
-    while (worker_activo) {
-        // Escuchar del Master
-        // Si recibe una query, procesarla
-        // Notificar al Master cuando termine
-        // Esperar próxima asignación
-    }
-    */
-    
-    log_info(logger, "Worker %s listo para procesar queries desde %s", 
+    log_info(logger, "Worker %s conectado al Storage y listo para procesar queries desde %s", 
              worker_id, config->path_scripts);
+    
+    // Mantener la conexión por un tiempo para pruebas
+    log_info(logger, "Manteniendo conexión activa por 15 segundos...");
+    usleep(15000000); // 15 segundos
+
+    // Desconectar del Storage
+    disconnect_storage_server(logger, storage_conn);
     
     // Limpiar recursos
     liberar_configuracion(config);
