@@ -11,7 +11,8 @@
         "connections.h": "c",
         "sockets.h": "c",
         "logger.h": "c",
-        "stdlib.h": "c"
-    },
-    "C_Cpp.errorSquiggles": "disabled"
+        "stdlib.h": "c",
+        "main.h": "c",
+        "protocol.h": "c"
+    }
 }
