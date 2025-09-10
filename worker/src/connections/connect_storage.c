@@ -1,4 +1,6 @@
 #include "connections.h"
+#include <commons/string.h>
+#include "../main.h"
 
 int connect_storage_server(t_log *logger, t_config_worker *config)
 {
@@ -12,13 +14,11 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     free(puerto_str);
 
     if (server < 0) {
-        log_error(logger, "Error al conectar con Storage en %s:%d", 
-                 config->ip_storage, config->puerto_storage);
+        log_error(logger, "Error al conectar con Storage en %s:%d", config->ip_storage, config->puerto_storage);
         return -1;
     }
 
-    log_info(logger, "Conectado exitosamente al Storage en %s:%d", 
-             config->ip_storage, config->puerto_storage);
+    log_info(logger, "Conectado exitosamente al Storage en %s:%d", config->ip_storage, config->puerto_storage);
     return server;
 }
 
@@ -33,12 +33,11 @@ void disconnect_storage_server(t_log *logger, int storage_conn)
     log_info(logger, "Desconectado del Storage");
 }
 
-bool is_storage_server_active(t_log *logger, int storage_conn)
+int is_storage_server_active(t_log *logger, int storage_conn)
 {
     if (storage_conn < 0) {
-        return false;
+        return 0;
     }
-    
     // Falta completar la funcionalidad real 
-    return true;
+    return 1;
 }

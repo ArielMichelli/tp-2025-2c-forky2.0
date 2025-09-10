@@ -4,15 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h> 
 #include <commons/log.h>
 #include <commons/config.h>
 #include <commons/string.h>
 
-// Variables globales
 extern t_log* logger;
-
-// Estructura para la configuración del Worker
-typedef struct {
+typedef struct t_config_worker {
     char* ip_master;
     int puerto_master;
     char* ip_storage;
@@ -24,13 +22,11 @@ typedef struct {
     char* log_level;
 } t_config_worker;
 
-// Declaraciones de funciones
 t_log_level string_to_log_level(char* level_str);
 t_config_worker* cargar_configuracion(char* path_config);
 void liberar_configuracion(t_config_worker* config);
 void procesar_query(char* query_path);
 
-// Incluir funciones de conexión
-#include "connections/connections.h"
+uint32_t parse_worker_id(const char* arg);
 
 #endif /* WORKER_H */

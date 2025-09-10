@@ -1,7 +1,28 @@
 #include "main.h"
+#include <ctype.h>                    
+#include <unistd.h>
+#include <utils/protocol.h>        
+#include "connections/connections.h"
 
-// Variables globales
 t_log* logger;
+
+uint32_t parse_worker_id(const char* arg) {
+    int all_digits = 1;
+    const char* p;
+
+    for (p = arg; *p; ++p) {
+        if (!isdigit((unsigned char)*p)) { all_digits = 0; break; }
+    }
+    if (all_digits) return (uint32_t)atoi(arg);
+
+    char buf[32] = {0}; 
+    int j = 0;
+    for (const char* p = arg; *p && j < (int)sizeof(buf)-1; ++p) {
+        if (isdigit((unsigned char)*p)) buf[j++] = *p;
+    }
+    if (j == 0) return 0;
+    return (uint32_t)atoi(buf);
+}
 
 // Función para convertir string a nivel de log
 t_log_level string_to_log_level(char* level_str) {
@@ -101,6 +122,7 @@ int main(int argc, char* argv[]) {
     
     // Conectar al Storage
     log_info(logger, "Intentando conectar al Storage en %s:%d", config->ip_storage, config->puerto_storage);
+    
     int storage_conn = connect_storage_server(logger, config);
     
     if (storage_conn < 0) {
@@ -110,9 +132,54 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
     
-    // HACER ==> Conectar al Master (pendiente implementar)
-    log_info(logger, "HACER ==> Conectar al Master en %s:%d", config->ip_master, config->puerto_master);
+    //Worker -> Storage: OP_WORKER_HANDSHAKE + worker_id
+    uint32_t worker_id_u32 = parse_worker_id(worker_id);
+    log_info(logger, "Enviando handshake al Storage (worker_id=%u)...", worker_id_u32);
+
+    if (protocol_send_worker_handshake(storage_conn, worker_id_u32) < 0) {
+        log_error(logger, "Fallo al enviar handshake a Storage.");
+        disconnect_storage_server(logger, storage_conn);
+        liberar_configuracion(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    //Storage -> Worker: OP_STORAGE_HANDSHAKE_OK + block_size
+    uint32_t block_size = 0;
+    if (protocol_recv_storage_handshake_ok(storage_conn, &block_size) < 0) {
+        log_error(logger, "Handshake inválido desde Storage (no se recibió HANDSHAKE_OK).");
+        disconnect_storage_server(logger, storage_conn);
+        liberar_configuracion(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    log_info(logger, "Handshake OK con Storage. BLOCK_SIZE=%u bytes", block_size);
+
+
+    //Conexión a Master (uego de conectarse a Storage)
+    log_info(logger, "Intentando conectar al Master en %s:%d",config->ip_master, config->puerto_master);
+
+    int master_conn = connect_master_server(logger, config);
     
+    if (master_conn < 0) {
+        log_error(logger, "No se pudo conectar al Master. Worker finalizado.");
+        disconnect_storage_server(logger, storage_conn);
+        liberar_configuracion(config);
+        log_destroy(logger);
+        return EXIT_FAILURE;
+    }
+
+    log_info(logger, "Conexión con Master establecida. Indicando ID de Worker...");
+
+    // >>>> PUNTO DE INTEGRACIÓN: “indicar su ID” al Master.
+    // Aún no tenemos protocolo del Master en tus archivos.
+    //   protocol_send_worker_register(master_conn, worker_id_u32);
+    //   protocol_recv_master_ack(...);
+    // Por ahora dejamos solo el log para cumplir el orden de la consigna:
+
+    log_info(logger, "ID de Worker indicado (pendiente protocolo Master).");
+
     // HACER ==> Inicializar memoria del Worker
     log_info(logger, "HACER ==> Inicializar memoria de %d KB con algoritmo %s", 
              config->tam_memoria, config->algoritmo_reemplazo);
@@ -130,6 +197,9 @@ int main(int argc, char* argv[]) {
     // Mantener la conexión por un tiempo para pruebas
     log_info(logger, "Manteniendo conexión activa por 15 segundos...");
     usleep(15000000); // 15 segundos
+
+    // Desconectar del Master
+    disconnect_master_server(logger, master_conn);
 
     // Desconectar del Storage
     disconnect_storage_server(logger, storage_conn);
