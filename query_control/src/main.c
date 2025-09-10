@@ -1,4 +1,5 @@
 #include "./main.h"
+#include "./connections/connections.h"
 
 #define MODULE_NAME "Query control"
 #define MIN_ARGS 3
@@ -27,14 +28,15 @@ int main(int argc, char *argv[])
     t_metadata *meta_core = metadata_create(LOG_CORE);
     t_metadata *meta_socket = metadata_create(LOG_SOCKET);
 
-    metadata_add(meta_core, "cfg", string_from_format("%s", archivo_config));
-    metadata_add(meta_core, "qry", string_from_format("%s", archivo_query));
-    metadata_add(meta_core, "priori", string_from_format("%d", prioridad));
+    metadata_add(meta_core, "Config", string_from_format("%s", archivo_config));
+    metadata_add(meta_core, "Query", string_from_format("%s", archivo_query));
+    metadata_add(meta_core, "Prioridad", string_from_format("%d", prioridad));
     logger_info(logger, "Mod OK.", meta_core);
     metadata_clear(meta_core);
 
     // Me intento conectar al modulo master
     int master_conn = connect_master_server(logger, config);
+
     if (master_conn < 0)
         return EXIT_FAILURE;
 
