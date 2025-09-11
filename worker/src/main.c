@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <utils/protocol.h>
+#include <utils/parameters.h>
 #include "connections/connections.h"
 
 #define MODULE_NAME "Worker"

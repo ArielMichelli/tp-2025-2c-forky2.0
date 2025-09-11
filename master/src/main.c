@@ -1,4 +1,5 @@
 #include "./main.h"
+#include "./connections/connections.h"
 
 #define MODULE_NAME "Master"
 #define CONFIG_PATH "./master.config"
@@ -25,7 +26,6 @@ int main(int argc, char *argv[])
     // Inicializar logger
     t_log *logger = logger_create("master.log", "master", log_level_from_string(config->log_level));
     t_metadata *meta_core = metadata_create(LOG_CORE);
-    t_metadata *meta_socket = metadata_create(LOG_SOCKET);
 
     metadata_add(meta_core, "Planning", string_from_format("%s", config->algoritmo_planning));
     metadata_add(meta_core, "tAging", string_from_format("%dms", config->tiempo_aging));
@@ -49,6 +49,9 @@ int main(int argc, char *argv[])
     while (true)
     {
         t_client_connection *nuevo_cliente = accept_clients(logger, server_socket, clientes, &next_id);
+        if (nuevo_cliente) {
+            // Cliente conectado exitosamente, el logging ya se hace en accept_clients
+        }
         usleep(1000000);
     }
 
