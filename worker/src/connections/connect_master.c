@@ -5,7 +5,9 @@
 int connect_master_server(t_log *logger, t_config_worker *config)
 {
     if (!logger || !config) {
-        if (logger) log_error(logger, "(MASTER) Logger o config nulos en connect_master_server");
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        logger_error(logger, "(MASTER) Logger o config nulos en connect_master_server", meta);
+        metadata_destroy(meta);
         return -1;
     }
 
@@ -14,25 +16,48 @@ int connect_master_server(t_log *logger, t_config_worker *config)
     free(puerto_str);
 
     if (server < 0) {
-        log_error(logger, "(MASTER) Error al conectar con %s:%d",
-                  config->ip_master, config->puerto_master);
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        metadata_add(meta, "ip_master", config->ip_master);
+        char puerto[16];
+        snprintf(puerto, sizeof(puerto), "%d", config->puerto_master);
+        metadata_add(meta, "puerto_master", puerto);
+
+        logger_error(logger, "(MASTER) Error al conectar con Master", meta);
+        metadata_destroy(meta);
         return -1;
     }
 
-    log_info(logger, "(MASTER) Conectado exitosamente a %s:%d",
-             config->ip_master, config->puerto_master);
+    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+    metadata_add(meta, "ip_master", config->ip_master);
+    char puerto[16];
+    snprintf(puerto, sizeof(puerto), "%d", config->puerto_master);
+    metadata_add(meta, "puerto_master", puerto);
+
+    logger_info(logger, "\x1b[36m ↳ Conectado exitosamente al 'master'.\x1b[0m", meta);
+    metadata_destroy(meta);
+
     return server;
 }
 
 void disconnect_master_server(t_log *logger, int master_conn)
 {
     if (master_conn < 0) {
-        if (logger) log_warning(logger, "(MASTER) Conexión inválida o ya cerrada.");
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        metadata_add(meta, "master_conn", "-1");
+        logger_warning(logger, "(MASTER) Conexión inválida o ya cerrada", meta);
+        metadata_destroy(meta);
         return;
     }
 
     destroy_connection(logger, &master_conn);
-    if (logger) log_info(logger, "(MASTER) Desconectado.");
+
+    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+    char conn_str[16];
+    snprintf(conn_str, sizeof(conn_str), "%d", master_conn);
+    metadata_add(meta, "master_conn", conn_str);
+
+    logger_info(logger, "(MASTER) Desconectado", meta);
+    metadata_destroy(meta);
 }
 
 int is_master_server_active(t_log *logger, int master_conn)

@@ -21,7 +21,7 @@ t_config_worker *cargar_configuracion(char *path_config)
     config_qc->retardo_memoria = config_get_int_value(config, "RETARDO_MEMORIA");
     
     config_qc->algoritmo_reemplazo = string_duplicate(config_get_string_value(config, "ALGORITMO_REEMPLAZO"));
-    config_qc->path_queries = string_duplicate(config_get_string_value(config, "PATH_QUERIES"));
+    config_qc->path_scripts = string_duplicate(config_get_string_value(config, "PATH_QUERIES"));
 
     config_qc->log_level = string_duplicate(config_get_string_value(config, "LOG_LEVEL"));
 

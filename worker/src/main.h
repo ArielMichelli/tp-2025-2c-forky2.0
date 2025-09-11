@@ -22,10 +22,10 @@ typedef struct t_config_worker {
     char* log_level;
 } t_config_worker;
 
-t_log_level string_to_log_level(char* level_str);
+// t_log_level string_to_log_level(char* level_str);
 t_config_worker* cargar_configuracion(char* path_config);
-void liberar_configuracion(t_config_worker* config);
-void procesar_query(char* query_path);
+// void liberar_configuracion(t_config_worker* config);
+// void procesar_query(char* query_path);
 
 uint32_t parse_worker_id(const char* arg);
 

@@ -5,7 +5,9 @@
 int connect_storage_server(t_log *logger, t_config_worker *config)
 {
     if (!logger || !config) {
-        log_error(logger, "Logger o config nulos en connect_storage_server");
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        logger_error(logger, "Logger o config nulos en connect_storage_server", meta);
+        metadata_destroy(meta);
         return -1;
     }
 
@@ -14,27 +16,53 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     free(puerto_str);
 
     if (server < 0) {
-        log_error(logger, "Error al conectar con Storage en %s:%d", config->ip_storage, config->puerto_storage);
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        metadata_add(meta, "ip_storage", config->ip_storage);
+        char puerto[16];
+        snprintf(puerto, sizeof(puerto), "%d", config->puerto_storage);
+        metadata_add(meta, "puerto_storage", puerto);
+
+        logger_error(logger, "Error al conectar con Storage", meta);
+        metadata_destroy(meta);
         return -1;
     }
 
-    log_info(logger, "Conectado exitosamente al Storage en %s:%d", config->ip_storage, config->puerto_storage);
+    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+    char puerto[16];
+    snprintf(puerto, sizeof(puerto), "%d", config->puerto_storage);
+    metadata_add(meta, "prt", puerto);
+    metadata_add(meta, "host", config->ip_storage);
+
+    logger_info(logger, "\x1b[36m ↳ Conectado exitosamente al 'storage'.\x1b[0m", meta);
+    metadata_destroy(meta);
+
     return server;
 }
 
 void disconnect_storage_server(t_log *logger, int storage_conn)
 {
     if (storage_conn < 0) {
-        log_warning(logger, " (STORAGE): Conexión inválida o ya cerrada.");
+        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+        metadata_add(meta, "storage_conn", "-1");
+        logger_warning(logger, "Conexión inválida o ya cerrada", meta);
+        metadata_destroy(meta);
         return;
     }
 
     destroy_connection(logger, &storage_conn);
-    log_info(logger, "Desconectado del Storage");
+
+    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
+    char conn_str[16];
+    snprintf(conn_str, sizeof(conn_str), "%d", storage_conn);
+    metadata_add(meta, "storage_conn", conn_str);
+
+    logger_info(logger, "Desconectado del Storage", meta);
+    metadata_destroy(meta);
 }
 
 int is_storage_server_active(t_log *logger, int storage_conn)
 {
+    (void)logger;
     if (storage_conn < 0) {
         return 0;
     }
