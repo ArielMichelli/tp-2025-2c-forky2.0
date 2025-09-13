@@ -45,3 +45,24 @@ int find_flag(char *argv[], int argc, const char *flag) {
 bool has_flag(char *argv[], int argc, const char *flag) {
     return find_flag(argv, argc, flag) != -1;
 }
+
+char* read_query_file_content(const char* path) {
+    FILE* file = fopen(path, "r");
+    if (!file) return NULL;
+
+    fseek(file, 0, SEEK_END);
+    long length = ftell(file);
+    rewind(file);
+
+    char* buffer = malloc(length + 1);
+    if (!buffer) {
+        fclose(file);
+        return NULL;
+    }
+
+    fread(buffer, 1, length, file);
+    buffer[length] = '\0';
+
+    fclose(file);
+    return buffer;
+}

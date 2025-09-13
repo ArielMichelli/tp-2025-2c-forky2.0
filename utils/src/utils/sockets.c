@@ -192,29 +192,26 @@ int start_server(t_log *logger, char *ip, char *puerto)
 
 bool is_connection_active(t_log *logger, int socket_fd)
 {
-    if (socket_fd < 0) {
-        log_debug(logger, " (SOCKET): Verificación de estado en descriptor inválido.");
-        return false;
-    }
+    if (socket_fd < 0) return false;
 
-    char buffer;
-    int flags = MSG_PEEK | MSG_DONTWAIT;
-    int result = recv(socket_fd, &buffer, 1, flags);
+    char buf[1];
+    int result = recv(socket_fd, buf, sizeof(buf), MSG_DONTWAIT);
 
     if (result == 0) {
-        log_warning(logger, "   (SOCKET): No se puede establecer una conexión activa. %ssocket=%s%d",
-                    COLOR_LIGHT_GRAY, COLOR_RESET, socket_fd);
+        // Cliente cerró conexión
         return false;
     } else if (result < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            return true; /* Socket sigue vivo */
+            // No hay datos, conexión sigue activa
+            return true;
+        } else {
+            // Error de socket
+            log_warning(logger, "Socket error en cliente %d: %s", socket_fd, strerror(errno));
+            return false;
         }
-
-        log_error(logger, "     (SOCKET): Error al verificar conexión activa. %ssocket=%d %serror=%s%s",
-                  COLOR_LIGHT_GRAY, socket_fd,
-                  COLOR_RESET, strerror(errno), COLOR_RESET);
-        return false;
     }
 
+    // Si hay datos, los descartamos (no los estamos procesando aún)
     return true;
 }
+

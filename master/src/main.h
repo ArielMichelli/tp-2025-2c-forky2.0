@@ -1,3 +1,4 @@
+
 #ifndef MASTER_H
 #define MASTER_H
 
@@ -11,6 +12,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <stdbool.h>
+
+typedef enum {
+    CLIENT_TYPE_QUERY_CONTROL,
+    CLIENT_TYPE_WORKER,
+    CLIENT_TYPE_UNKNOWN
+} client_type_t;
 
 typedef struct {
     int puerto_master;
@@ -25,6 +34,30 @@ typedef struct {
     int socket_conn;
 } t_client_connection;
 
+typedef struct {
+    uint32_t query_id;
+    int querycontrol_socket;
+    int worker_socket;
+    char* query_path;
+    uint32_t priority;
+    bool is_active;
+} t_query_session;
+
+typedef struct {
+    int socket_conn;
+    client_type_t type;
+    uint32_t worker_id; // Solo para workers
+    bool is_active;
+} t_client_info;
+
+typedef struct {
+    t_log* logger;
+    t_client_connection* client;
+    t_list* query_sessions;
+    uint32_t* next_query_id;
+} t_client_handler_args;
+
 t_config_master* cargar_configuracion(char* path_config);
+void* handle_client_thread(void* arg);
 
 #endif /* MASTER_H */

@@ -6,7 +6,7 @@ static inline void _log_and_metadata(t_log *logger, const char *key, const char 
 {
     if (!logger)
     {
-        error_show("%sAbortar! - logger nulo en _log_and_metadata %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger nulo en _log_and_metadata %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -28,7 +28,7 @@ t_config *configuration_read(const char *path)
 {
     if (!path)
     {
-        error_show("%sAbortar! - path nulo en configuration_read %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m path nulo en configuration_read %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -46,7 +46,7 @@ bool configuration_exist_property(t_config *cfg, const char *key)
 {
     if (!cfg || !key)
     {
-        error_show("%sAbortar! - cfg o key nulo en configuration_exist_property %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m cfg o key nulo en configuration_exist_property %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -58,7 +58,7 @@ const char *configuration_get_string(t_log *logger, t_config *cfg, const char *k
 {
     if (!logger || !cfg || !key)
     {
-        error_show("%sAbortar! - logger, cfg o key nulo en configuration_get_string %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger, cfg o key nulo en configuration_get_string %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -72,7 +72,7 @@ int configuration_get_int(t_log *logger, t_config *cfg, const char *key)
 {
     if (!logger || !cfg || !key)
     {
-        error_show("%sAbortar! - logger, cfg o key nulo en configuration_get_int %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger, cfg o key nulo en configuration_get_int %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -88,7 +88,7 @@ long configuration_get_long(t_log *logger, t_config *cfg, const char *key)
 {
     if (!logger || !cfg || !key)
     {
-        error_show("%sAbortar! - logger, cfg o key nulo en configuration_get_long %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger, cfg o key nulo en configuration_get_long %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -104,7 +104,7 @@ double configuration_get_double(t_log *logger, t_config *cfg, const char *key)
 {
     if (!logger || !cfg || !key)
     {
-        error_show("%sAbortar! - logger, cfg o key nulo en configuration_get_double %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger, cfg o key nulo en configuration_get_double %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -120,7 +120,7 @@ char **configuration_get_array(t_log *logger, t_config *cfg, const char *key)
 {
     if (!logger || !cfg || !key)
     {
-        error_show("%sAbortar! - logger, cfg o key nulo en configuration_get_array %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger, cfg o key nulo en configuration_get_array %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }

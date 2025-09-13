@@ -13,7 +13,7 @@ int main(int argc, char *argv[])
 {
     if (!valid_range_params(argc, MIN_ARGS, MAX_ARGS))
     {
-        error_show("Abortar! - No se respetó el formato: [archivo_config] [ID Worker].");
+        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se respetó el formato: [archivo_config] [ID Worker].");
         abort();
     }
 
@@ -24,7 +24,7 @@ int main(int argc, char *argv[])
     t_config_worker *config = cargar_configuracion(archivo_config);
     if (config == NULL)
     {
-        error_show("Abortar! - La configuración fue NULA.");
+        error_show("\x1b[31m[[Abortar!]]\x1b[0m La configuración fue NULA.");
         abort();
     }
 
@@ -42,7 +42,7 @@ int main(int argc, char *argv[])
     int storage_conn = connect_storage_server(logger, config);
     if (storage_conn < 0)
     {
-        error_show("Abortar! - No se pudo conectar al módulo Storage.");
+        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se pudo conectar al módulo Storage.");
         abort();
     }
 
@@ -66,14 +66,14 @@ int main(int argc, char *argv[])
 
     metadata_add(meta_socket, "block_size", string_from_format("%u bytes", block_size));
     metadata_add(meta_socket, "id", string_from_format("%s", id_worker));
-    logger_info(logger, "\x1b[36m ↳ Handshake exitosamente con 'storage'.\x1b[0m", meta_socket);
+    logger_info(logger, "\x1b[36m↳ Handshake exitosamente con 'storage'.\x1b[0m", meta_socket);
     metadata_clear(meta_socket);
 
     // === Conexión al Master ===
     int master_conn = connect_master_server(logger, config);
     if (master_conn < 0)
     {
-        error_show("Abortar! - No se pudo conectar al módulo Master.");
+        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se pudo conectar al módulo Master.");
         disconnect_storage_server(logger, storage_conn);
         abort();
     }

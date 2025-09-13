@@ -15,4 +15,6 @@ void slice_params(char *argv[], int start, int count, char *slice[]);
 int find_flag(char *argv[], int argc, const char *flag);
 bool has_flag(char *argv[], int argc, const char *flag);
 
+char* read_query_file_content(const char* path);
+
 #endif /* ARGS_UTILS_H */

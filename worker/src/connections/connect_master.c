@@ -33,7 +33,7 @@ int connect_master_server(t_log *logger, t_config_worker *config)
     snprintf(puerto, sizeof(puerto), "%d", config->puerto_master);
     metadata_add(meta, "puerto_master", puerto);
 
-    logger_info(logger, "\x1b[36m ↳ Conectado exitosamente al 'master'.\x1b[0m", meta);
+    logger_info(logger, "\x1b[36m↳ Conectado exitosamente al 'master'.\x1b[0m", meta);
     metadata_destroy(meta);
 
     return server;

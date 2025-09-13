@@ -1,5 +1,7 @@
 #include "connections.h"
 #include <commons/string.h>
+#include <errno.h>
+#include <sys/socket.h>
 #include "../main.h"
 
 int connect_storage_server(t_log *logger, t_config_worker *config)
@@ -33,7 +35,7 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     metadata_add(meta, "prt", puerto);
     metadata_add(meta, "host", config->ip_storage);
 
-    logger_info(logger, "\x1b[36m ↳ Conectado exitosamente al 'storage'.\x1b[0m", meta);
+    logger_info(logger, "\x1b[36m↳ Conectado exitosamente al 'storage'.\x1b[0m", meta);
     metadata_destroy(meta);
 
     return server;
@@ -66,6 +68,24 @@ int is_storage_server_active(t_log *logger, int storage_conn)
     if (storage_conn < 0) {
         return 0;
     }
-    // Falta completar la funcionalidad real 
+    
+    // TODO: Implementar ping/heartbeat al Storage
+    // Por ahora verificamos que el socket esté válido
+    char test_byte;
+    ssize_t result = recv(storage_conn, &test_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    
+    if (result == 0) {
+        // Conexión cerrada por el otro extremo
+        return 0;
+    } else if (result < 0) {
+        // Si el error es EAGAIN/EWOULDBLOCK, significa que no hay datos pero la conexión está activa
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return 1;
+        }
+        // Otros errores indican conexión perdida
+        return 0;
+    }
+    
+    // Hay datos disponibles, conexión activa
     return 1;
 }

@@ -7,7 +7,7 @@ static t_metadata_node** _metadata_find_node(t_metadata* m, const char* key);
 t_metadata* metadata_create_full(t_log_operation op, const char* file, int line) {
     t_metadata* m = malloc(sizeof(t_metadata));
     if (!m) {
-        error_show("%sAbortar! - No se pudo asignar metadata %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m No se pudo asignar metadata %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -22,14 +22,14 @@ t_metadata* metadata_create_full(t_log_operation op, const char* file, int line)
 
 void metadata_add(t_metadata* m, const char* key, const char* value) {
     if (!m || !key || !value) {
-        error_show("%sAbortar! - metadata, key o value nulo en metadata_add %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m metadata, key o value nulo en metadata_add %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
 
     t_metadata_node* node = malloc(sizeof(t_metadata_node));
     if (!node) {
-        error_show("%sAbortar! - No se pudo asignar nodo de metadata %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m No se pudo asignar nodo de metadata %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -70,7 +70,7 @@ void metadata_clear(t_metadata* metadata) {
 
 int metadata_replace(t_metadata* metadata, const char* key, const char* value) {
     if (!metadata || !key || !value) {
-        error_show("%sAbortar! - metadata, key o value nulo en metadata_replace %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m metadata, key o value nulo en metadata_replace %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -82,7 +82,7 @@ int metadata_replace(t_metadata* metadata, const char* key, const char* value) {
     free(node->value);
     node->value = _metadata_string_duplicate(value);
     if (!node->value) {
-        error_show("%sAbortar! - No se pudo duplicar value en metadata_replace %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m No se pudo duplicar value en metadata_replace %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -91,7 +91,7 @@ int metadata_replace(t_metadata* metadata, const char* key, const char* value) {
 
 int metadata_add_unique(t_metadata* metadata, const char* key, const char* value) {
     if (!metadata || !key || !value) {
-        error_show("%sAbortar! - metadata, key o value nulo en metadata_add_unique %s@%s:%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m metadata, key o value nulo en metadata_add_unique %s@%s:%d%s",
                    COLOR_ERROR, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }

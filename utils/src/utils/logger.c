@@ -8,14 +8,14 @@ t_log* logger_create(char* file, char* name, t_log_level log_level)
 {
     if (!file || !name)
     {
-        error_show("%sAbortar! - 'file' o 'name' nulo al crear logger %s@%d%s", COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m 'file' o 'name' nulo al crear logger %s@%d%s", COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
 
     t_log* logger = log_create(file, name, true, log_level);
     if (!logger)
     {
-        error_show("%sAbortar! - No se puede crear el logger para el módulo '%s' %s@%s:%d%s", COLOR_ERROR, name, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m No se puede crear el logger para el módulo '%s' %s@%s:%d%s", COLOR_ERROR, name, COLOR_LIGHT_GRAY, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
 
@@ -26,7 +26,7 @@ void logger_info(t_log *logger, const char *msg, t_metadata *metadata)
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en logger_info %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en logger_info %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -37,7 +37,7 @@ void logger_debug(t_log *logger, const char *msg, t_metadata *metadata)
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en logger_debug %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en logger_debug %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -48,7 +48,7 @@ void logger_warning(t_log *logger, const char *msg, t_metadata *metadata)
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en logger_warning %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en logger_warning %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -59,7 +59,7 @@ void logger_trace(t_log *logger, const char *msg, t_metadata *metadata)
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en logger_trace %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en logger_trace %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -70,7 +70,7 @@ void logger_error(t_log *logger, const char *msg, t_metadata *metadata)
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en logger_error %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en logger_error %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -95,7 +95,7 @@ static void _logger_format_metadata(t_metadata *metadata, char *buf, size_t size
 {
     if (!buf)
     {
-        error_show("%sAbortar! - buffer nulo en _logger_format_metadata %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m buffer nulo en _logger_format_metadata %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
@@ -113,7 +113,7 @@ static void _logger_format_metadata(t_metadata *metadata, char *buf, size_t size
     {
         if (!node->key || !node->value)
         {
-            error_show("%sAbortar! - node key o value nulo en _logger_format_metadata %s@%d%s",
+            error_show("%s\x1b[31m[[Abortar!]]\x1b[0m node key o value nulo en _logger_format_metadata %s@%d%s",
                        COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
             abort();
         }
@@ -132,14 +132,14 @@ static void _logger_write(t_log *logger, t_log_level level, const char *msg, t_m
 {
     if (!logger || !msg)
     {
-        error_show("%sAbortar! - logger o msg nulo en _logger_write %s@%d%s",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m logger o msg nulo en _logger_write %s@%d%s",
                    COLOR_ERROR, __FILE__, __LINE__, COLOR_RESET);
         abort();
     }
 
     if (!metadata)
     {
-        error_show("%sAbortar! - metadata nulo en _logger_write %s%s@%d",
+        error_show("%s\x1b[31m[[Abortar!]]\x1b[0m metadata nulo en _logger_write %s%s@%d",
                    COLOR_ERROR, COLOR_RESET, __FILE__, __LINE__);
         abort();
     }
