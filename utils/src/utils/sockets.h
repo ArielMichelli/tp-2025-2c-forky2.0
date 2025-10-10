@@ -21,5 +21,7 @@ int wait_custommer(t_log *logger, int socket_servidor);
 int listen_server(t_log *logger, int connection, char *module);
 int start_server(t_log *logger, char *ip, char *puerto);
 bool is_connection_active(t_log *logger, int socket_fd);
+void listen_to_master(t_log* logger, int socket_fd, char** out_final_reason);
+
 
 #endif /* CONEXIONES_H_ */

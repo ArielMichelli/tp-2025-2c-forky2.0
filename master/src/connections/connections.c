@@ -38,6 +38,8 @@ t_client_connection* accept_clients(t_log *logger, int server_socket, t_list *cl
     t_client_connection *cliente = malloc(sizeof(t_client_connection));
     cliente->client_id = (*next_id)++;
     cliente->socket_conn = client_fd;
+    cliente->type = CLIENT_TYPE_UNKNOWN;
+    cliente->worker_id = 0;
 
     pthread_mutex_lock(&clientes_mutex);
     list_add(clientes, cliente);
@@ -56,6 +58,8 @@ void* check_connections_thread(void* arg) {
     check_conn_args_t* args = (check_conn_args_t*)arg;
     t_log* logger = args->logger;
     t_list* clientes = args->clientes;
+    int* worker_count = args->worker_count;
+    pthread_mutex_t* worker_count_mutex = args->worker_count_mutex;
 
     while (true) {
         usleep(500000); // 0.5s
@@ -64,6 +68,22 @@ void* check_connections_thread(void* arg) {
         for (int i = 0; i < list_size(clientes); i++) {
             t_client_connection* cliente = list_get(clientes, i);
             if (!is_connection_active(logger, cliente->socket_conn)) {
+                // Si era un Worker, decrementar el contador
+                if (cliente->type == CLIENT_TYPE_WORKER && worker_count && worker_count_mutex) {
+                    pthread_mutex_lock(worker_count_mutex);
+                    if (*worker_count > 0) {
+                        (*worker_count)--;
+                    }
+                    pthread_mutex_unlock(worker_count_mutex);
+                    
+                    // Log de desconexión de Worker
+                    t_metadata* m = metadata_create(LOG_CORE);
+                    metadata_add(m, "WorkerID", string_from_format("%u", cliente->worker_id));
+                    metadata_add(m, "Cantidad", string_from_format("%d", *worker_count));
+                    logger_info(logger, "## Se desconecta el Worker", m);
+                    metadata_clear(m);
+                }
+                
                 close(cliente->socket_conn);
                 list_remove(clientes, i);
                 free(cliente);
@@ -77,10 +97,12 @@ void* check_connections_thread(void* arg) {
     return NULL;
 }
 
-void launch_check_connections_thread(t_log* logger, t_list* clientes) {
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex) {
     check_conn_args_t* args = malloc(sizeof(check_conn_args_t));
     args->logger = logger;
     args->clientes = clientes;
+    args->worker_count = worker_count;
+    args->worker_count_mutex = worker_count_mutex;
 
     pthread_t thread;
     pthread_create(&thread, NULL, check_connections_thread, args);
@@ -91,17 +113,15 @@ int handle_client_connection(t_log *logger, int client_socket) {
     if (!logger || client_socket < 0) {
         return -1;
     }
-
-    // Por ahora, asumimos que el cliente se identificará mediante el primer mensaje
-    // En futuras versiones se puede implementar un handshake más sofisticado
     
     t_metadata *meta = metadata_create(LOG_SOCKET);
     metadata_add(meta, "socket", string_from_format("%d", client_socket));
     logger_info(logger, "Esperando identificación de cliente.", meta);
     metadata_clear(meta);
 
-    // Inicialmente, simplemente loggeamos la conexión
-    // Las funciones de procesamiento se implementarán según los protocolos específicos
+    // Nota: la identificación y procesamiento inicial del primer mensaje (submit)
+    // se realiza ahora en el hilo cliente (`handle_client_thread` en main.c).
+    // Esta función se mantiene como punto de logging/identificación ligero.
     return 0;
 }
 
@@ -116,7 +136,7 @@ void process_query_control_message(t_log *logger, int client_socket) {
 
     // TODO: Implementar protocolo específico para QueryControl
     // - Recibir queries con prioridad usando protocol_recv_query_submit()
-    // - Crear t_query_session para asociar query con QueryControl
+    // - Crear t_query_session para asociarw query con QueryControl
     // - Enviar confirmaciones usando protocol_send_query_confirm()
     // - Mantener conexión activa hasta que query termine
     // - Enviar resultados usando protocol_send_query_result()

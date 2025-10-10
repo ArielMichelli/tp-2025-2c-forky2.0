@@ -32,6 +32,8 @@ typedef struct {
 typedef struct {
     int client_id;
     int socket_conn;
+    client_type_t type;
+    uint32_t worker_id; // Solo válido si type == CLIENT_TYPE_WORKER
 } t_client_connection;
 
 typedef struct {
@@ -55,6 +57,10 @@ typedef struct {
     t_client_connection* client;
     t_list* query_sessions;
     uint32_t* next_query_id;
+    pthread_mutex_t* query_sessions_mutex;
+    pthread_mutex_t* next_id_mutex;
+    int* worker_count;
+    pthread_mutex_t* worker_count_mutex;
 } t_client_handler_args;
 
 t_config_master* cargar_configuracion(char* path_config);

@@ -1,0 +1,416 @@
+#include "main.h"
+#include <utils/include.h>
+#include <utils/logger.h>
+#include <utils/metadata.h>
+#include <commons/collections/list.h>
+#include <time.h>
+#include <unistd.h>
+
+// ========================================
+// VARIABLES GLOBALES DE MEMORIA
+// ========================================
+t_memoria_interna* memoria_worker = NULL;
+
+// ========================================
+// FUNCIONES AUXILIARES PRIVADAS
+// ========================================
+
+static void _simular_retardo_memoria(void) {
+    if (memoria_worker && memoria_worker->retardo_memoria > 0) {
+        usleep(memoria_worker->retardo_memoria * 1000);
+    }
+}
+
+static t_pagina* _buscar_pagina(const char* file_tag, uint32_t numero_pagina) {
+    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
+    if (!tabla) return NULL;
+    
+    for (int i = 0; i < list_size(tabla->paginas); i++) {
+        t_pagina* p = list_get(tabla->paginas, i);
+        if (p->numero_pagina == numero_pagina) {
+            return p;
+        }
+    }
+    return NULL;
+}
+
+// ========================================
+// IMPLEMENTACIÓN DE FUNCIONES PÚBLICAS
+// ========================================
+
+int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint32_t retardo_memoria, t_algoritmo_reemplazo algoritmo) {
+    // Crear estructura principal
+    memoria_worker = malloc(sizeof(t_memoria_interna));
+    if (!memoria_worker) return -1;
+    
+    // Asignar el bloque único de memoria
+    memoria_worker->memoria_base = malloc(tamanio_memoria);
+    if (!memoria_worker->memoria_base) {
+        free(memoria_worker);
+        memoria_worker = NULL;
+        return -1;
+    }
+    
+    // Inicializar campos básicos
+    memoria_worker->tamanio_total = tamanio_memoria;
+    memoria_worker->tamanio_pagina = tamanio_pagina;
+    memoria_worker->total_marcos = tamanio_memoria / tamanio_pagina;
+    memoria_worker->retardo_memoria = retardo_memoria;
+    memoria_worker->algoritmo_reemplazo = algoritmo;
+    memoria_worker->clock_pointer = 0;
+    
+    // Crear arrays de control
+    memoria_worker->marcos_ocupados = calloc(memoria_worker->total_marcos, sizeof(bool));
+    memoria_worker->marco_a_pagina = calloc(memoria_worker->total_marcos, sizeof(t_pagina*));
+    memoria_worker->tablas_paginas = list_create();
+    
+    if (!memoria_worker->marcos_ocupados || !memoria_worker->marco_a_pagina || !memoria_worker->tablas_paginas) {
+        memoria_interna_destroy();
+        return -1;
+    }
+    
+    pthread_mutex_init(&memoria_worker->mutex_memoria, NULL);
+    memoria_worker->inicializada = true;
+    
+    return 0;
+}
+
+void memoria_interna_destroy(void) {
+    if (!memoria_worker) return;
+    
+    if (memoria_worker->tablas_paginas) {
+        list_destroy_and_destroy_elements(memoria_worker->tablas_paginas, (void*)memoria_destruir_tabla_paginas);
+    }
+    
+    free(memoria_worker->marcos_ocupados);
+    free(memoria_worker->marco_a_pagina);
+    free(memoria_worker->memoria_base);
+    pthread_mutex_destroy(&memoria_worker->mutex_memoria);
+    free(memoria_worker);
+    memoria_worker = NULL;
+}
+
+t_tabla_paginas* memoria_crear_tabla_paginas(const char* file_tag, uint32_t total_paginas) {
+    if (!memoria_worker || !file_tag) return NULL;
+    
+    // Verificar si ya existe
+    t_tabla_paginas* existente = memoria_buscar_tabla_paginas(file_tag);
+    if (existente) return existente;
+    
+    t_tabla_paginas* tabla = malloc(sizeof(t_tabla_paginas));
+    if (!tabla) return NULL;
+    
+    tabla->file_tag = strdup(file_tag);
+    tabla->tamanio_pagina = memoria_worker->tamanio_pagina;
+    tabla->total_paginas = total_paginas;
+    tabla->paginas = list_create();
+    
+    if (!tabla->file_tag || !tabla->paginas) {
+        free(tabla->file_tag);
+        list_destroy(tabla->paginas);
+        free(tabla);
+        return NULL;
+    }
+    
+    list_add(memoria_worker->tablas_paginas, tabla);
+    return tabla;
+}
+
+t_tabla_paginas* memoria_buscar_tabla_paginas(const char* file_tag) {
+    if (!memoria_worker || !file_tag) return NULL;
+    
+    for (int i = 0; i < list_size(memoria_worker->tablas_paginas); i++) {
+        t_tabla_paginas* tabla = list_get(memoria_worker->tablas_paginas, i);
+        if (strcmp(tabla->file_tag, file_tag) == 0) {
+            return tabla;
+        }
+    }
+    return NULL;
+}
+
+void memoria_destruir_tabla_paginas(t_tabla_paginas* tabla) {
+    if (!tabla) return;
+    
+    if (tabla->paginas) {
+        for (int i = 0; i < list_size(tabla->paginas); i++) {
+            t_pagina* pagina = list_get(tabla->paginas, i);
+            free(pagina->file_tag);
+            free(pagina);
+        }
+        list_destroy(tabla->paginas);
+    }
+    
+    free(tabla->file_tag);
+    free(tabla);
+}
+
+// ========================================
+// FUNCIONES DE ACCESO A MEMORIA CON PAGINACIÓN
+// ========================================
+
+int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, void* buffer, uint32_t tamanio) {
+    if (!memoria_worker || !file_tag || !buffer) return -1;
+    
+    _simular_retardo_memoria();
+    
+    pthread_mutex_lock(&memoria_worker->mutex_memoria);
+    
+    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
+    if (!tabla) {
+        pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+        return -1;
+    }
+    
+    t_pagina* pagina = _buscar_pagina(file_tag, numero_pagina);
+    if (!pagina) {
+        pagina = memoria_crear_pagina(numero_pagina, file_tag);
+        if (!pagina) {
+            pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+            return -1;
+        }
+        list_add(tabla->paginas, pagina);
+    }
+    
+    if (!pagina->presente && memoria_cargar_pagina(pagina) < 0) {
+        pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+        return -1;
+    }
+    
+    pagina->referenciada = true;
+    pagina->ultimo_acceso = time(NULL);
+    
+    void* direccion = (char*)memoria_worker->memoria_base + (pagina->marco * memoria_worker->tamanio_pagina) + offset;
+    memcpy(buffer, direccion, tamanio);
+    
+    pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+    return 0;
+}
+
+int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, const void* datos, uint32_t tamanio) {
+    if (!memoria_worker || !file_tag || !datos) return -1;
+    
+    _simular_retardo_memoria();
+    
+    pthread_mutex_lock(&memoria_worker->mutex_memoria);
+    
+    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
+    if (!tabla) {
+        pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+        return -1;
+    }
+    
+    t_pagina* pagina = _buscar_pagina(file_tag, numero_pagina);
+    if (!pagina) {
+        pagina = memoria_crear_pagina(numero_pagina, file_tag);
+        if (!pagina) {
+            pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+            return -1;
+        }
+        list_add(tabla->paginas, pagina);
+    }
+    
+    if (!pagina->presente && memoria_cargar_pagina(pagina) < 0) {
+        pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+        return -1;
+    }
+    
+    pagina->referenciada = true;
+    pagina->modificada = true;
+    pagina->ultimo_acceso = time(NULL);
+    
+    void* direccion = (char*)memoria_worker->memoria_base + (pagina->marco * memoria_worker->tamanio_pagina) + offset;
+    memcpy(direccion, datos, tamanio);
+    
+    pthread_mutex_unlock(&memoria_worker->mutex_memoria);
+    return 0;
+}
+
+uint32_t memoria_marcos_libres(void) {
+    if (!memoria_worker) return 0;
+    
+    uint32_t libres = 0;
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+        if (!memoria_worker->marcos_ocupados[i]) {
+            libres++;
+        }
+    }
+    return libres;
+}
+
+t_algoritmo_reemplazo parse_algoritmo_reemplazo(const char* algoritmo_str) {
+    if (algoritmo_str && strcmp(algoritmo_str, "CLOCK-M") == 0) {
+        return ALGORITMO_CLOCK_M;
+    }
+    return ALGORITMO_LRU;
+}
+
+t_pagina* memoria_crear_pagina(uint32_t numero_pagina, const char* file_tag) {
+    t_pagina* pagina = malloc(sizeof(t_pagina));
+    if (!pagina) return NULL;
+    
+    pagina->numero_pagina = numero_pagina;
+    pagina->marco = 0;
+    pagina->presente = false;
+    pagina->modificada = false;
+    pagina->referenciada = false;
+    pagina->file_tag = strdup(file_tag);
+    pagina->ultimo_acceso = time(NULL);
+    
+    if (!pagina->file_tag) {
+        free(pagina);
+        return NULL;
+    }
+    
+    return pagina;
+}
+
+uint32_t memoria_obtener_marco_libre(void) {
+    if (!memoria_worker) return UINT32_MAX;
+    
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+        if (!memoria_worker->marcos_ocupados[i]) {
+            return i;
+        }
+    }
+    return UINT32_MAX;  // No hay marcos libres
+}
+
+int memoria_cargar_pagina(t_pagina* pagina) {
+    if (!memoria_worker || !pagina || pagina->presente) return -1;
+    
+    uint32_t marco = memoria_obtener_marco_libre();
+    if (marco == UINT32_MAX) {
+        return memoria_reemplazar_pagina(pagina);
+    }
+    
+    memoria_worker->marcos_ocupados[marco] = true;
+    memoria_worker->marco_a_pagina[marco] = pagina;
+    
+    pagina->marco = marco;
+    pagina->presente = true;
+    pagina->ultimo_acceso = time(NULL);
+    
+    // TODO: Cargar desde Storage
+    void* direccion = (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
+    memset(direccion, 0, memoria_worker->tamanio_pagina);
+    
+    return 0;
+}
+
+int memoria_descargar_pagina(t_pagina* pagina) {
+    if (!memoria_worker || !pagina || !pagina->presente) return -1;
+    
+    uint32_t marco = pagina->marco;
+    
+    // TODO: Si modificada, escribir a Storage
+    if (pagina->modificada) {
+        // Escribir a Storage
+    }
+    
+    memoria_worker->marcos_ocupados[marco] = false;
+    memoria_worker->marco_a_pagina[marco] = NULL;
+    
+    pagina->presente = false;
+    pagina->modificada = false;
+    pagina->marco = 0;
+    
+    return 0;
+}
+
+// ========================================
+// ALGORITMOS DE REEMPLAZO DE PÁGINAS
+// ========================================
+
+t_pagina* memoria_seleccionar_victima_lru(void) {
+    if (!memoria_worker) return NULL;
+    
+    t_pagina* victima = NULL;
+    time_t tiempo_mas_antiguo = time(NULL);
+    
+    for (int i = 0; i < list_size(memoria_worker->tablas_paginas); i++) {
+        t_tabla_paginas* tabla = list_get(memoria_worker->tablas_paginas, i);
+        for (int j = 0; j < list_size(tabla->paginas); j++) {
+            t_pagina* pagina = list_get(tabla->paginas, j);
+            if (pagina->presente && pagina->ultimo_acceso < tiempo_mas_antiguo) {
+                tiempo_mas_antiguo = pagina->ultimo_acceso;
+                victima = pagina;
+            }
+        }
+    }
+    
+    return victima;
+}
+
+t_pagina* memoria_seleccionar_victima_clock_m(void) {
+    if (!memoria_worker) return NULL;
+    
+    uint32_t inicial = memoria_worker->clock_pointer;
+    bool segunda_vuelta = false;
+    
+    do {
+        t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
+        
+        if (pagina_actual && pagina_actual->presente) {
+            if (!pagina_actual->referenciada && !pagina_actual->modificada) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
+            }
+            
+            if (segunda_vuelta && pagina_actual->referenciada) {
+                pagina_actual->referenciada = false;
+            }
+            
+            if (!pagina_actual->referenciada && pagina_actual->modificada && segunda_vuelta) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
+            }
+        }
+        
+        memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+        
+        if (memoria_worker->clock_pointer == inicial && !segunda_vuelta) {
+            segunda_vuelta = true;
+        }
+        
+    } while (memoria_worker->clock_pointer != inicial || !segunda_vuelta);
+    
+    t_pagina* victima = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
+    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+    
+    return victima;
+}
+
+int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
+    if (!memoria_worker || !nueva_pagina) return -1;
+    
+    t_pagina* victima = NULL;
+    if (memoria_worker->algoritmo_reemplazo == ALGORITMO_LRU) {
+        victima = memoria_seleccionar_victima_lru();
+    } else if (memoria_worker->algoritmo_reemplazo == ALGORITMO_CLOCK_M) {
+        victima = memoria_seleccionar_victima_clock_m();
+    }
+    
+    if (!victima) return -1;
+    
+    uint32_t marco_victima = victima->marco;
+    
+    // TODO: Si modificada, escribir a Storage
+    if (victima->modificada) {
+        _simular_retardo_memoria();
+    }
+    
+    victima->presente = false;
+    victima->modificada = false;
+    victima->marco = 0;
+    
+    memoria_worker->marco_a_pagina[marco_victima] = nueva_pagina;
+    nueva_pagina->marco = marco_victima;
+    nueva_pagina->presente = true;
+    nueva_pagina->ultimo_acceso = time(NULL);
+    
+    // TODO: Cargar desde Storage
+    void* direccion = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
+    memset(direccion, 0, memoria_worker->tamanio_pagina);
+    
+    return 0;
+}

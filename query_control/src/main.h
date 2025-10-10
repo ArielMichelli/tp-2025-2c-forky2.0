@@ -6,6 +6,7 @@
 #include <utils/logger.h>
 #include <utils/metadata.h>
 #include <commons/string.h>
+#include "./utils/parser_query_control.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,0 +1,32 @@
+#ifndef INSTRUCCTION_H
+#define INSTRUCCTION_H
+
+#include <commons/log.h> 
+#include <utils/sockets.h>
+#include "../main.h"
+
+typedef enum {
+    INST_CREATE,
+    INST_TRUNCATE,
+    INST_WRITE,
+    INST_FLUSH,
+    INST_COMMIT,
+    INST_READ,
+    INST_TAG,
+    INST_DELETE,
+    INST_END,
+    INST_UNK
+} t_inst_tipo;
+
+void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config_worker *config);
+char** leer_script(const char* path_scripts, const char* nombre_instruccion);
+static t_inst_tipo identificar_instruccion(const char *linea);
+void execute_create(const char *instruccion, t_log *logger, int storage_fd);
+void execute_truncate(const char *instruccion, t_log *logger);
+void execute_write(const char *instruccion, t_log *logger);
+void execute_read(const char *instruccion, t_log *logger);
+void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
+void execute_commit(const char *instruccion, t_log *logger);
+void execute_tag(const char *instruccion, t_log *logger);
+void execute_delete(const char *instruccion, t_log *logger);
+#endif /* INSTRUCCTION_H */
