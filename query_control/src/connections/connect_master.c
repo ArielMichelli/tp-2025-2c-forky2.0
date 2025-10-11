@@ -5,9 +5,15 @@ void process_result(t_log* logger, int socket_fd, uint8_t op_code, char** out_fi
 
 int connect_master_server(t_log *logger, t_config_query_control *config)
 {
-    if (!logger || !config)
+    if (!logger)
     {
-        error_show("Logger o config nulos en connect_master_server");
+        fprintf(stderr, "[SYSTEM] Logger no inicializado.\n");
+        return -1;
+    }
+
+    if (!config)
+    {
+        log_error(logger, "[SYSTEM] No se recibió una configuración válida para conectar al Master.");
         return -1;
     }
 
@@ -17,11 +23,14 @@ int connect_master_server(t_log *logger, t_config_query_control *config)
 
     if (server < 0)
     {
+        log_error(logger, "[SYSTEM] Fallo al intentar conectar con el Master. IP: <%s>, Puerto: <%d>", config->ip_master, config->puerto_master);
         return -1;
     }
 
+    log_debug(logger, "## Conexión al Master exitosa. IP: <%s>, Puerto: <%d>", config->ip_master, config->puerto_master);
     return server;
 }
+
 
 void listen_to_master(t_log* logger, int socket_fd, char** out_final_reason) {
     *out_final_reason = NULL; 

@@ -81,13 +81,13 @@ static const char *_logger_operation_name(t_log_operation op)
 {
     switch (op)
     {
-    case LOG_SOCKET: return "SOCKET";
-    case LOG_THREAD: return "THREAD";
-    case LOG_PROCESS: return "PROCESS";
-    case LOG_PLANNING: return "PLANNING";
-    case LOG_MEMORY: return "MEMORY";
+    case LOG_SOCKET: return "SCKT";
+    case LOG_THREAD: return "HILO";
+    case LOG_PROCESS: return "PROC";
+    case LOG_PLANNING: return "PLAN";
+    case LOG_MEMORY: return "MEMO";
     case LOG_CORE: return "CORE";
-    default: return "UNKNOWN";
+    default: return "UNKN";
     }
 }
 

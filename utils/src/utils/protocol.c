@@ -117,6 +117,24 @@ int protocol_recv_query_submit(int fd, char** out_query_path, uint32_t* out_prio
     return 0;
 }
 
+int protocol_recv_worker_register_ack(int fd, uint32_t *out_worker_id)
+{
+    if (!out_worker_id) return -1;
+
+    uint8_t op;
+    if (recv_all(fd, &op, sizeof(uint8_t)) != sizeof(uint8_t))
+        return -1;
+
+    if (op != OP_MASTER_WORKER_REGISTER_ACK)
+        return -1;
+
+    uint32_t worker_id_net;
+    if (recv_all(fd, &worker_id_net, sizeof(uint32_t)) != sizeof(uint32_t))
+        return -1;
+
+    *out_worker_id = ntohl(worker_id_net);
+    return 0;
+}
 
 // Master -> QueryControl
 int protocol_recv_query_confirm(int fd, uint32_t* out_query_id) {
@@ -154,32 +172,47 @@ int protocol_send_worker_register_ack(int fd, uint32_t worker_id) {
 
 int protocol_send_master_path(int fd, const char* path, uint32_t pc) {
     uint8_t op = OP_MASTER_SEND_PATH;
-    uint32_t len = htonl(strlen(path));
+    uint32_t len = htonl(strlen(path) + 1); // incluir terminador
     uint32_t pc_net = htonl(pc);
 
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &len, 4, MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, path, strlen(path), MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, path, strlen(path) + 1, MSG_NOSIGNAL) <= 0) return -1; // +1
     if (send(fd, &pc_net, 4, MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
 }
 
 int protocol_recv_master_path(int fd, char** out_path, uint32_t* out_pc) {
-    uint8_t op;
-    uint32_t len_net;
+    if (!out_path || !out_pc) return -1;
+
+    uint8_t  op = 0;
+    uint32_t len_net = 0;
+    uint32_t pc_net  = 0;
+
+    // opcode
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_MASTER_SEND_PATH) return -1;
-    if (recv(fd, &len_net, 4, 0) <= 0) return -1;
 
+    // longitud del path
+    if (recv(fd, &len_net, 4, 0) <= 0) return -1;
     uint32_t len = ntohl(len_net);
-    char* path = malloc(len + 1);
+
+    // path
+    char* path = malloc(len);
     if (!path) return -1;
-    if (recv(fd, path, len, 0) <= 0) { free(path); return -1; }
-    path[len] = '\0';
+    if (recv_all(fd, path, len) <= 0) { free(path); return -1; }
+    // No hace falta agregar \0 porque ya está incluido en len
+
+    // pc
+    if (recv(fd, &pc_net, 4, 0) <= 0) { free(path); return -1; }
+    uint32_t pc = ntohl(pc_net);
+
     *out_path = path;
+    *out_pc   = pc;
     return 0;
 }
+
 
 int protocol_send_query_result(int fd, uint32_t query_id, const char* result) {
     uint8_t op = OP_QUERY_RESULT;                   
@@ -260,7 +293,7 @@ int protocol_recv_storage_response(int fd) {
 
 int protocol_send_worker_create(int fd, const char *file, const char *tag, uint32_t size)
 {
-    uint8_t  op   = OP_WORKER_SEND_CREATE;
+    uint8_t  op   = OP_STORAGE_CREATE;
     uint32_t f_len = htonl(strlen(file));
     uint32_t t_len = htonl(strlen(tag));
     uint32_t size_net = htonl(size);
@@ -277,11 +310,57 @@ int protocol_send_worker_create(int fd, const char *file, const char *tag, uint3
 
 int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_t *out_size)
 {
-    uint8_t  op;
     uint32_t f_len_net, t_len_net, size_net;
 
+    /* file */
+    if (recv_all(fd, &f_len_net, 4) <= 0) return -1;
+    uint32_t f_len = ntohl(f_len_net);
+    char *file = malloc(f_len + 1);
+    if (!file) return -1;
+    if (recv_all(fd, file, f_len) < 0) { free(file); return -1; }
+    file[f_len] = '\0';
+    *out_file = file;
+
+    /* tag */
+    if (recv_all(fd, &t_len_net, 4) <= 0) { free(file); return -1; }
+    uint32_t t_len = ntohl(t_len_net);
+    char *tag = malloc(t_len + 1);
+    if (!tag) { free(file); return -1; }
+    if (recv_all(fd, tag, t_len) < 0) { free(file); free(tag); return -1; }
+    tag[t_len] = '\0';
+    *out_tag = tag;
+
+    /* size */
+    if (recv_all(fd, &size_net, 4) <= 0) { free(file); free(tag); return -1; }
+    *out_size = ntohl(size_net);
+
+    return 0;
+}
+
+
+
+int protocol_send_worker_commit(int fd, const char *file, const char *tag)
+{
+    uint8_t  op   = OP_STORAGE_COMMIT;
+    uint32_t f_len = htonl(strlen(file));
+    uint32_t t_len = htonl(strlen(tag));
+
+    if (send(fd, &op,    1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &f_len, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, file, strlen(file), MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &t_len, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, tag,  strlen(tag),  MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+int protocol_recv_worker_commit(int fd, char **out_file, char **out_tag)
+{
+    uint8_t  op;
+    uint32_t f_len_net, t_len_net;
+
     if (recv(fd, &op, 1, 0) <= 0) return -1;
-    if (op != OP_WORKER_SEND_CREATE) return -1;
+    if (op != OP_STORAGE_COMMIT) return -1;
 
     /* file */
     if (recv(fd, &f_len_net, 4, 0) <= 0) return -1;
@@ -301,9 +380,211 @@ int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_
     tag[t_len] = '\0';
     *out_tag = tag;
 
-    /* size */
-    if (recv(fd, &size_net, 4, 0) <= 0) { free(file); free(tag); return -1; }
-    *out_size = ntohl(size_net);
+    return 0;
+}
 
+int protocol_send_worker_truncate(int fd, const char *file, const char *tag, uint32_t new_size)
+{
+    uint8_t  op       = OP_STORAGE_TRUNCATE;
+    uint32_t f_len    = htonl(strlen(file));
+    uint32_t t_len    = htonl(strlen(tag));
+    uint32_t size_net = htonl(new_size);
+
+    if (send(fd, &op,       1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &f_len,    4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, file, strlen(file), MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &t_len,    4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, tag,  strlen(tag),  MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &size_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+int protocol_recv_worker_truncate(int fd, char **out_file, char **out_tag, uint32_t *out_new_size)
+{
+    uint8_t  op;
+    uint32_t f_len_net, t_len_net, size_net;
+
+    if (recv(fd, &op, 1, 0) <= 0) return -1;
+    if (op != OP_STORAGE_TRUNCATE) return -1;
+
+    /* file */
+    if (recv(fd, &f_len_net, 4, 0) <= 0) return -1;
+    uint32_t f_len = ntohl(f_len_net);
+    char *file = malloc(f_len + 1);
+    if (!file) return -1;
+    if (recv(fd, file, f_len, 0) <= 0) { free(file); return -1; }
+    file[f_len] = '\0';
+    *out_file = file;
+
+    /* tag */
+    if (recv(fd, &t_len_net, 4, 0) <= 0) { free(file); return -1; }
+    uint32_t t_len = ntohl(t_len_net);
+    char *tag = malloc(t_len + 1);
+    if (!tag) { free(file); return -1; }
+    if (recv(fd, tag, t_len, 0) <= 0) { free(file); free(tag); return -1; }
+    tag[t_len] = '\0';
+    *out_tag = tag;
+
+    /* new size */
+    if (recv(fd, &size_net, 4, 0) <= 0) { free(file); free(tag); return -1; }
+    *out_new_size = ntohl(size_net);
+
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* ENVÍO  TAG  (worker -> storage)                                    */
+/* ------------------------------------------------------------------ */
+int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig, const char *file_dst,  const char *tag_dst)
+{
+    uint8_t  op = OP_STORAGE_TAG;
+
+    uint32_t fo_len = htonl(strlen(file_orig));
+    uint32_t to_len = htonl(strlen(tag_orig));
+    uint32_t fd_len = htonl(strlen(file_dst));
+    uint32_t td_len = htonl(strlen(tag_dst));
+
+#define CHK(x)  do { if ((x) <= 0) return -1; } while(0)
+
+    CHK(send(fd, &op,        1, MSG_NOSIGNAL));
+    CHK(send(fd, &fo_len,    4, MSG_NOSIGNAL));
+    CHK(send(fd, file_orig,  strlen(file_orig), MSG_NOSIGNAL));
+    CHK(send(fd, &to_len,    4, MSG_NOSIGNAL));
+    CHK(send(fd, tag_orig,   strlen(tag_orig),  MSG_NOSIGNAL));
+    CHK(send(fd, &fd_len,    4, MSG_NOSIGNAL));
+    CHK(send(fd, file_dst,   strlen(file_dst),  MSG_NOSIGNAL));
+    CHK(send(fd, &td_len,    4, MSG_NOSIGNAL));
+    CHK(send(fd, tag_dst,    strlen(tag_dst),   MSG_NOSIGNAL));
+
+#undef CHK
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* RECEPCIÓN TAG  (storage -> worker)                                 */
+/* ------------------------------------------------------------------ */
+int protocol_recv_worker_tag(int fd, char **out_file_orig, char **out_tag_orig, char **out_file_dst,  char **out_tag_dst)
+{
+    uint32_t fo_len_net, to_len_net, fd_len_net, td_len_net;
+
+    /* file origen */
+    if (recv_all(fd, &fo_len_net, 4) <= 0) return -1;
+    uint32_t fo_len = ntohl(fo_len_net);
+    char *file_orig = malloc(fo_len + 1);
+    if (!file_orig) return -1;
+    if (recv_all(fd, file_orig, fo_len) < 0){ free(file_orig); return -1; }
+    file_orig[fo_len] = '\0';
+    *out_file_orig = file_orig;
+
+    /* tag origen */
+    if (recv_all(fd, &to_len_net, 4) <= 0){ free(file_orig); return -1; }
+    uint32_t to_len = ntohl(to_len_net);
+    char *tag_orig = malloc(to_len + 1);
+    if (!tag_orig){ free(file_orig); return -1; }
+    if (recv_all(fd, tag_orig, to_len) < 0){ free(file_orig); free(tag_orig); return -1; }
+    tag_orig[to_len] = '\0';
+    *out_tag_orig = tag_orig;
+
+    /* file destino */
+    if (recv_all(fd, &fd_len_net, 4) <= 0){ free(file_orig); free(tag_orig); return -1; }
+    uint32_t fd_len = ntohl(fd_len_net);
+    char *file_dst = malloc(fd_len + 1);
+    if (!file_dst){ free(file_orig); free(tag_orig); return -1; }
+    if (recv_all(fd, file_dst, fd_len) < 0){ free(file_orig); free(tag_orig); free(file_dst); return -1; }
+    file_dst[fd_len] = '\0';
+    *out_file_dst = file_dst;
+
+    /* tag destino */
+    if (recv_all(fd, &td_len_net, 4) <= 0){ free(file_orig); free(tag_orig); free(file_dst); return -1; }
+    uint32_t td_len = ntohl(td_len_net);
+    char *tag_dst = malloc(td_len + 1);
+    if (!tag_dst){ free(file_orig); free(tag_orig); free(file_dst); return -1; }
+    if (recv_all(fd, tag_dst, td_len) < 0){ free(file_orig); free(tag_orig); free(file_dst); free(tag_dst); return -1; }
+    tag_dst[td_len] = '\0';
+    *out_tag_dst = tag_dst;
+
+    return 0;
+}
+
+size_t recv_all(int fd, void *buf, size_t len)
+{
+    size_t  total = 0;
+    uint8_t *p    = buf;
+
+    while (total < len) {
+        size_t n = recv(fd, p + total, len - total, 0);
+        if (n <= 0) return n;          /* error o EOF */
+        total += n;
+    }
+    return total;
+}
+
+size_t send_all(int fd, const void *buf, size_t len)
+{
+    size_t       total = 0;
+    const uint8_t *p   = buf;
+
+    while (total < len) {
+        size_t n = send(fd, p + total, len - total, MSG_NOSIGNAL);
+        if (n < 0) return n;
+        total += n;
+    }
+    return total;
+}
+
+int protocol_send_query_assign(int fd, uint32_t query_id, char* query_path) {
+    if (!query_path) return -1;
+
+    uint8_t  op          = OP_MASTER_QUERY_ASSIGN;
+    uint32_t id_net      = htonl(query_id);
+    uint32_t path_len    = (uint32_t)strlen(query_path);      // sin '\0' (igual que send_query_submit)
+    uint32_t path_len_net = htonl(path_len);
+
+    if (send(fd, &op,           1,            MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &id_net,       sizeof id_net,MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &path_len_net, sizeof path_len_net, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd,  query_path,   path_len,     MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+// Worker -> Master: notifica que completó la query y envía resultado
+int protocol_recv_query_complete(int fd, uint32_t* out_query_id, char** out_result) {
+    if (!out_query_id || !out_result) return -1;
+
+    uint8_t  op = 0;
+    uint32_t id_net = 0;
+    uint32_t res_len_net = 0;
+
+    // opcode
+    if (recv(fd, &op, 1, MSG_WAITALL) != 1) return -1;
+    if (op != OP_MASTER_QUERY_COMPLETE) return -1;
+
+    // query_id
+    if (recv(fd, &id_net, sizeof id_net, MSG_WAITALL) != sizeof id_net) return -1;
+    out_query_id = ntohl(id_net);
+
+    // result length (bytes, sin '\0' en el wire)
+    if (recv(fd, &res_len_net, sizeof res_len_net, MSG_WAITALL) != sizeof res_len_net) return -1;
+    uint32_t res_len = ntohl(res_len_net);
+
+    // guarda básica anti-Malloc gigante
+    if (res_len > (uint32_t)(64 * 1024 * 1024))
+    return -1;
+
+    // buffer + '\0' para que quede C-string
+    char* buf = (char*)malloc(res_len + 1);
+    if (!buf) return -1;
+
+    if (res_len > 0) {
+        if (recv(fd, buf, res_len, MSG_WAITALL) != (ssize_t)res_len) {
+            free(buf);
+            return -1;
+        }
+    }
+    buf[res_len] = '\0';
+
+    *out_result = buf;
     return 0;
 }

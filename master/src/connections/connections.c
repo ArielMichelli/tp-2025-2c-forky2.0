@@ -60,6 +60,8 @@ void* check_connections_thread(void* arg) {
     t_list* clientes = args->clientes;
     int* worker_count = args->worker_count;
     pthread_mutex_t* worker_count_mutex = args->worker_count_mutex;
+    t_list* workers_idle = args->workers_idle;
+    pthread_mutex_t* workers_idle_mutex = args->workers_idle_mutex;
 
     while (true) {
         usleep(500000); // 0.5s
@@ -68,13 +70,27 @@ void* check_connections_thread(void* arg) {
         for (int i = 0; i < list_size(clientes); i++) {
             t_client_connection* cliente = list_get(clientes, i);
             if (!is_connection_active(logger, cliente->socket_conn)) {
-                // Si era un Worker, decrementar el contador
+                // Si era un Worker, decrementar el contador y remover de workers_idle
                 if (cliente->type == CLIENT_TYPE_WORKER && worker_count && worker_count_mutex) {
                     pthread_mutex_lock(worker_count_mutex);
                     if (*worker_count > 0) {
                         (*worker_count)--;
                     }
                     pthread_mutex_unlock(worker_count_mutex);
+                    
+                    // Remover de workers_idle
+                    if (workers_idle && workers_idle_mutex) {
+                        pthread_mutex_lock(workers_idle_mutex);
+                        for (int j = 0; j < list_size(workers_idle); j++) {
+                            t_worker_info* winfo = list_get(workers_idle, j);
+                            if (winfo && winfo->socket_conn == cliente->socket_conn) {
+                                list_remove(workers_idle, j);
+                                free(winfo);
+                                break;
+                            }
+                        }
+                        pthread_mutex_unlock(workers_idle_mutex);
+                    }
                     
                     // Log de desconexión de Worker
                     t_metadata* m = metadata_create(LOG_CORE);
@@ -97,12 +113,14 @@ void* check_connections_thread(void* arg) {
     return NULL;
 }
 
-void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex) {
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_idle, pthread_mutex_t* workers_idle_mutex) {
     check_conn_args_t* args = malloc(sizeof(check_conn_args_t));
     args->logger = logger;
     args->clientes = clientes;
     args->worker_count = worker_count;
     args->worker_count_mutex = worker_count_mutex;
+    args->workers_idle = workers_idle;
+    args->workers_idle_mutex = workers_idle_mutex;
 
     pthread_t thread;
     pthread_create(&thread, NULL, check_connections_thread, args);

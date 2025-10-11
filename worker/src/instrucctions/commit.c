@@ -8,32 +8,62 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     strncpy(copia, instruccion, sizeof(copia) - 1);
     copia[sizeof(copia) - 1] = '\0';
 
-    char *token = strtok(copia, " "); 
+    /* ---- parsear "COMMIT file:tag" ---- */
+    char *token = strtok(copia, " ");
+    if (!token || strcmp(token, "COMMIT") != 0)
+    return;
+
     char *file_tag = strtok(NULL, " ");
-    if (!file_tag) {
-        log_error(logger, "Error de sintaxis en COMMIT: falta File:Tag.");
-        return;
-    }
+    if (!file_tag)
+    return;
 
+    /* ---- split file:tag ---- */
+    char *colon = strchr(file_tag, ':');
+    if (!colon)
+    return;
+
+    *colon = '\0';
+    const char *file = file_tag;
+    const char *tag  = colon + 1;
+
+    /* ---- log inicio ---- */
     t_metadata *meta = metadata_create(LOG_PROCESS);
-    metadata_add(meta, "file_tag", file_tag);
-    logger_info(logger, "Ejecutando instrucción de tipo: 'COMMIT'.", meta);
+    metadata_add(meta, "file", file);
+    metadata_add(meta, "tag",  tag);
+    logger_info(logger, "Ejecutando instrucción de tipo: 'COMMIT'", meta);
 
-    log_info(logger, "Ejecutando FLUSH implícito para %s...", file_tag);
-    execute_flush(instruccion, logger, storage_fd); 
+    char flush_instruction[256];
+    snprintf(flush_instruction, sizeof(flush_instruction), "FLUSH %s", file_tag);
+    execute_flush(flush_instruction, logger, storage_fd);
 
-    if (protocol_send_storage_commit(storage_fd, file_tag) < 0) {
-        log_error(logger, "Fallo al enviar la solicitud COMMIT a Storage.", meta);
+ 
+    if (protocol_send_worker_commit(storage_fd, file, tag) < 0) {
+        logger_error(logger, "COMMIT: fallo al enviar la solicitud a Storage", meta);
         metadata_destroy(meta);
         return;
     }
 
-    int response_code = protocol_recv_storage_response(storage_fd);
-    if (response_code == OP_STORAGE_OK) {
-        logger_info(logger, "Storage confirmó el COMMIT de %s.", file_tag);
-    } else {
-        log_error(logger, "Storage reportó un error al intentar hacer COMMIT de %s.", file_tag);
+    uint8_t resp;
+    if (recv(storage_fd, &resp, sizeof(uint8_t), 0) <= 0) {
+        logger_error(logger, "[[COMMIT]] No se recibió respuesta de Storage", meta);
+    } else if (resp == ST_OK) {
+        logger_info(logger, "[[COMMIT]] Storage confirmó la operación", meta);
+        t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file);
+        if (tabla) {
+        for (int i = 0; i < list_size(tabla->paginas); i++) {
+            t_pagina* pagina = list_get(tabla->paginas, i);
+            if (pagina->presente) {
+                memoria_descargar_pagina(pagina);
+            }
     }
-    
-    metadata_destroy(meta);
+    log_info(logger, "Páginas de %s descargadas de memoria tras COMMIT.", file);
 }
+    } else {
+        logger_error(logger, "[[COMMIT]] Storage rechazó la operación", meta);
+    }
+
+
+    metadata_clear(meta);
+}
+
+   

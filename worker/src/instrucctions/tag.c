@@ -1,6 +1,4 @@
 #include "instructions.h"
-#include <string.h>
-#include <stdio.h>
 
 void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 {
@@ -8,32 +6,48 @@ void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
     strncpy(copia, instruccion, sizeof(copia) - 1);
     copia[sizeof(copia) - 1] = '\0';
 
-    char *token = strtok(copia, " "); 
-    char *origen_full = strtok(NULL, " ");
-    char *destino_full = strtok(NULL, " ");
+    /* ---------- primer token ---------- */
+    char *token = strtok(copia, " ");
+    if (!token || strcmp(token, "TAG") != 0) return;
 
-    if (!origen_full || !destino_full) {
-        log_error(logger, "Error de sintaxis en TAG: faltan parámetros.");
-        return;
-    }
+    /* ---------- origen ---------- */
+    char *origen = strtok(NULL, " ");
+    if (!origen) return;
 
+    char *colon_o = strchr(origen, ':');
+    if (!colon_o) return;
+    *colon_o = '\0';
+    const char *file_orig = origen;
+    const char *tag_orig  = colon_o + 1;
+
+    /* ---------- destino ---------- */
+    char *destino = strtok(NULL, " ");
+    if (!destino) return;
+
+    char *colon_d = strchr(destino, ':');
+    if (!colon_d) return;
+    *colon_d = '\0';
+    const char *file_dst = destino;
+    const char *tag_dst  = colon_d + 1;
+
+    /* ---------- log ---------- */
     t_metadata *meta = metadata_create(LOG_PROCESS);
-    metadata_add(meta, "origen", origen_full);
-    metadata_add(meta, "destino", destino_full);
-    logger_info(logger, "Ejecutando instrucción de tipo: 'TAG'.", meta);
-    
-    if (protocol_send_storage_tag(storage_fd, origen_full, destino_full) < 0) {
-        log_error(logger, "Fallo al enviar la solicitud TAG a Storage.", meta);
-        metadata_destroy(meta);
-        return;
-    }
+    logger_info(logger, "Ejecutando instrucción...", meta);
 
-    int response_code = protocol_recv_storage_response(storage_fd);
-    if (response_code == OP_STORAGE_OK) {
-        logger_info(logger, "Storage confirmó la creación del tag %s.", destino_full);
+    /* ---------- envío al Storage ---------- */
+    metadata_clear(meta);
+    if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig,
+                                           file_dst, tag_dst) < 0) {
+        logger_error(logger, "[[TAG]] Fallo al enviar a Storage", meta);
     } else {
-        log_error(logger, "Storage reportó un error al crear el tag %s.", destino_full);
+        /* ---------- esperar respuesta (1 byte: ST_OK / ST_ERROR) ---------- */
+        uint8_t resp;
+        if (recv(storage_fd, &resp, 1, 0) <= 0) {
+            logger_error(logger, "[[TAG]] Sin respuesta de Storage", meta);
+        } else if (resp == ST_OK) {
+            logger_info(logger, "[[TAG]] Storage confirmó creación", meta);
+        } else {
+            logger_error(logger, "[[TAG]] Storage rechazó creación", meta);
+        }
     }
-    
-    metadata_destroy(meta);
 }

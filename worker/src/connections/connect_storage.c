@@ -35,7 +35,7 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     metadata_add(meta, "prt", puerto);
     metadata_add(meta, "host", config->ip_storage);
 
-    logger_info(logger, "\x1b[36m↳ Conectado exitosamente al 'storage'.\x1b[0m", meta);
+    logger_info(logger, "Conectado exitosamente al 'storage'.", meta);
     metadata_destroy(meta);
 
     return server;

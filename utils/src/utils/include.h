@@ -13,12 +13,12 @@
 #include <commons/txt.h>
 #include <string.h>
 
-#define COLOR_RESET       "\x1b[0m"
-#define COLOR_LIGHT_GRAY  "\x1b[90m"
-#define COLOR_TRACE       "\x1b[36m"
-#define COLOR_DEBUG       "\x1b[32m"
-#define COLOR_INFO        "\x1b[0m"
-#define COLOR_WARNING     "\x1b[33m"
-#define COLOR_ERROR       "\x1b[31m"
+#define COLOR_RESET       ""//"\x1b[0m"
+#define COLOR_LIGHT_GRAY  ""//"\x1b[90m"
+#define COLOR_TRACE       ""//"\x1b[36m"
+#define COLOR_DEBUG       ""//"\x1b[32m"
+#define COLOR_INFO        ""//"\x1b[0m"
+#define COLOR_WARNING     ""//"\x1b[33m"
+#define COLOR_ERROR       ""// "\x1b[31m"
 
 #endif /* INCLUDE_H */

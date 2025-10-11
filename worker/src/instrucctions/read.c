@@ -37,7 +37,7 @@ void execute_read(const char *instruccion, t_log *logger)
     metadata_add(meta, "tag",  tag);
     metadata_add(meta, "dir",  string_from_format("%u", dir_base));
     metadata_add(meta, "size", string_from_format("%u", size));
-    logger_info(logger, "[[MOCK]] Ejecutando instrucción de tipo: '\x1b[36mREAD\x1b[0m'.", meta);
+    // logger_info(logger, "[[READ]] No implementado.", meta);
     // printf("La instrucción READ leerá de la Memoria Interna los bytes correspondientes a partir de la dirección base del File y Tag pasados por parámetro, "
     //        "y deberá enviar dicha información al módulo Master. "
     //        "En caso de que la Memoria Interna no cuente con todas las páginas necesarias para satisfacer la operación, "

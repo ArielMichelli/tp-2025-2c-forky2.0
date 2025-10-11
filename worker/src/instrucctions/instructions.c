@@ -4,8 +4,8 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
 {
     t_metadata *meta_asignacion = metadata_create(LOG_PROCESS);
     metadata_add(meta_asignacion, "pc", string_from_format("%d", pc));
-    metadata_add(meta_asignacion, "ruta", string_from_format("%s", path));
-    logger_info(logger, "Nuevo path asignado desde el master.", meta_asignacion);
+    metadata_add(meta_asignacion, "path", string_from_format("%s", path));
+    logger_info(logger, "Master asignó nuevo path al worker.", meta_asignacion);
     metadata_clear(meta_asignacion);
 
     char **instrucciones = leer_script(config->path_scripts, path);
@@ -19,6 +19,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
     for (int i = 0; instrucciones[i]; ++i)
     {
         t_inst_tipo tipo = identificar_instruccion(instrucciones[i]);
+        metadata_add(meta_asignacion, "PC", string_from_format("%d", i));
         metadata_add(meta_asignacion, "tipo", string_from_format("%s", tipo == INST_CREATE ? "CREATE" : tipo == INST_TRUNCATE ? "TRUNCATE"
                                                                                                     : tipo == INST_WRITE      ? "WRITE"
                                                                                                     : tipo == INST_FLUSH      ? "FLUSH"
@@ -28,8 +29,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
                                                                                                     : tipo == INST_DELETE     ? "DELETE"
                                                                                                     : tipo == INST_END        ? "END"
                                                                                                                               : "UNKNOWN"));
-        metadata_add(meta_asignacion, "PC", string_from_format("%d", i));
-        logger_info(logger, "↳ Nueva instrucción \x1b[32mleida exitosamente!\x1b[0m.", meta_asignacion);
+        logger_info(logger, "Instrucción leida.", meta_asignacion);
         metadata_clear(meta_asignacion);
 
         switch (tipo)
@@ -38,24 +38,24 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
             execute_create(instrucciones[i], logger, storage_fd);
             break;
         case INST_TRUNCATE:
-            execute_truncate(instrucciones[i], logger);
+            execute_truncate(instrucciones[i], logger, storage_fd);
             break;
         case INST_WRITE:
             execute_write(instrucciones[i], logger);
             break;
         case INST_READ:
             execute_read(instrucciones[i], logger);
-        case INST_FLUSH:
-            execute_flush(instrucciones[i], logger, storage_fd);
+        // case INST_FLUSH:
+        //     execute_flush(instrucciones[i], logger, storage_fd);
             break;
-        case INST_COMMIT:
-            execute_commit(instrucciones[i], logger);
-            break; 
+        // case INST_COMMIT:
+        //     execute_commit(instrucciones[i], logger, storage_fd);
+        //     break; 
         case INST_TAG:
-            execute_tag(instrucciones[i], logger);
+            execute_tag(instrucciones[i], logger, storage_fd);
             break;
         case INST_DELETE:
-            execute_delete(instrucciones[i], logger);
+            execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
             break;

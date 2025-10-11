@@ -2,7 +2,16 @@
 #define STORAGE_CONNECTIONS_H
 
 #include <commons/log.h>
+#include <utils/protocol.h>
 #include <stdint.h>
+#include <pthread.h>
+typedef struct {
+    int fd;
+    uint32_t id;
+} worker_data_t;
+
+void loop_aceptar_workers(int server_fd, uint32_t block_size);
+int create_storage_server(t_log *logger, int listen_port);
 
 void loop_aceptar_workers(int server_fd, uint32_t block_size);
 

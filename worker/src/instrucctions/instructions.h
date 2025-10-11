@@ -3,6 +3,7 @@
 
 #include <commons/log.h> 
 #include <utils/sockets.h>
+#include <utils/protocol.h>
 #include "../main.h"
 
 typedef enum {
@@ -22,11 +23,11 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
 static t_inst_tipo identificar_instruccion(const char *linea);
 void execute_create(const char *instruccion, t_log *logger, int storage_fd);
-void execute_truncate(const char *instruccion, t_log *logger);
+void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
 void execute_write(const char *instruccion, t_log *logger);
 void execute_read(const char *instruccion, t_log *logger);
-void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
-void execute_commit(const char *instruccion, t_log *logger);
-void execute_tag(const char *instruccion, t_log *logger);
-void execute_delete(const char *instruccion, t_log *logger);
+// void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
+// void execute_commit(const char *instruccion, t_log *logger, int storage_fd);
+void execute_tag(const char *instruccion, t_log *logger, int storage_fd);
+void execute_delete(const char *instruccion, t_log *logger, int storage_fd);
 #endif /* INSTRUCCTION_H */

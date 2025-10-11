@@ -7,7 +7,7 @@
 typedef struct t_config_worker t_config_worker;
 
 // Conexiones con Master
-int connect_master_server(t_log *logger, t_config_worker *config);
+int connect_master_server(t_log *logger, t_config_worker *config, int worker_id);
 void disconnect_master_server(t_log *logger, int master_conn);
 int is_master_server_active(t_log *logger, int master_conn);
 

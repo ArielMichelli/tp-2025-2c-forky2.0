@@ -9,7 +9,7 @@
 // ========================================
 // VARIABLES GLOBALES DE MEMORIA
 // ========================================
-t_memoria_interna* memoria_worker = NULL;
+t_memoria_interna *memoria_worker = NULL;
 
 // ========================================
 // FUNCIONES AUXILIARES PRIVADAS
@@ -143,6 +143,7 @@ void memoria_destruir_tabla_paginas(t_tabla_paginas* tabla) {
     free(tabla->file_tag);
     free(tabla);
 }
+
 
 // ========================================
 // FUNCIONES DE ACCESO A MEMORIA CON PAGINACIÓN
@@ -414,3 +415,57 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     
     return 0;
 }
+
+t_list* memoria_get_paginas_sucias(const char* file_tag) {
+    t_list* paginas_sucias = list_create();
+    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
+    if (!tabla) return paginas_sucias;
+
+    for (int i = 0; i < list_size(tabla->paginas); i++) {
+        t_pagina* pagina = list_get(tabla->paginas, i);
+        if (pagina->modificada) {
+            list_add(paginas_sucias, pagina);
+        }
+    }
+
+    return paginas_sucias;
+}
+
+void* memoria_get_datos_pagina(int marco) {
+    if (!memoria_worker || marco >= memoria_worker->total_marcos)
+        return NULL;
+
+    return (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
+}
+
+//int memoria_descargar_pagina(t_pagina *pagina)
+//{
+    // if (!memoria_worker || !pagina || !pagina->presente)
+    //     return -1;
+
+    // uint32_t marco = pagina->marco;
+
+    // if (pagina->modificada)
+    // {
+    //     void* datos_pagina = memoria_get_datos_pagina(marco);
+    //     if (protocol_send_storage_write(memoria_worker->storage_fd, pagina->file_tag, pagina->numero_pagina, datos_pagina, memoria_worker->tamanio_pagina) < 0) {
+    //         log_error(memoria_worker->logger, "[DESCARGAR] Fallo al enviar página modificada %d de %s a Storage.", pagina->numero_pagina, pagina->file_tag);
+    //     } else {
+    //         uint8_t resp;
+    //         if (recv(memoria_worker->storage_fd, &resp, sizeof(resp), 0) > 0 && resp == ST_OK) {
+    //             log_info(memoria_worker->logger, "[DESCARGAR] Página %d de %s escrita correctamente en Storage.", pagina->numero_pagina, pagina->file_tag);
+    //         } else {
+    //             log_error(memoria_worker->logger, "[DESCARGAR] Storage no confirmó escritura de página %d.", pagina->numero_pagina);
+    //         }
+    //     }
+    // }
+
+    // memoria_worker->marcos_ocupados[marco] = false;
+    // memoria_worker->marco_a_pagina[marco] = NULL;
+
+    // pagina->presente = false;
+    // pagina->modificada = false;
+    // pagina->marco = 0;
+
+    // return 0;
+//}

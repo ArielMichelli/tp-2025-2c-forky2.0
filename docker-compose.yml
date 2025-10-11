@@ -5,5 +5,5 @@ services:
     build: .
     container_name: machine-utn
     volumes:
-      - ./:/app  # Para que los cambios locales se reflejen
+      - ./:/app
     tty: true

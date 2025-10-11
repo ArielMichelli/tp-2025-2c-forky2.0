@@ -67,6 +67,9 @@ typedef struct {
     
     pthread_mutex_t mutex_memoria; // Mutex para acceso concurrente
     bool inicializada;           // Flag para verificar si está inicializada
+
+    int storage_fd;
+    t_log* logger;
 } t_memoria_interna;
 
 // Variable global de memoria interna
@@ -128,5 +131,7 @@ uint32_t memoria_marcos_libres(void);
 void memoria_dump_tabla_paginas(const char* file_tag);
 
 
+t_list* memoria_get_paginas_sucias(const char* file_tag);
+void* memoria_get_datos_pagina(int marco);
 
 #endif /* WORKER_H */

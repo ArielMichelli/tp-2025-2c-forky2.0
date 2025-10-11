@@ -46,6 +46,12 @@ typedef struct {
 } t_query_session;
 
 typedef struct {
+    uint32_t worker_id;
+    int socket_conn;
+    bool is_busy;
+} t_worker_info;
+
+typedef struct {
     int socket_conn;
     client_type_t type;
     uint32_t worker_id; // Solo para workers
@@ -61,9 +67,20 @@ typedef struct {
     pthread_mutex_t* next_id_mutex;
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
+    t_list *workers_idle;
+    pthread_mutex_t* workers_idle_mutex;
 } t_client_handler_args;
+
+typedef struct {
+    t_log* logger;
+    t_list* query_sessions;
+    pthread_mutex_t* query_sessions_mutex;
+    t_list* workers_idle;
+    pthread_mutex_t* workers_idle_mutex;
+} t_scheduler_args;
 
 t_config_master* cargar_configuracion(char* path_config);
 void* handle_client_thread(void* arg);
+void* scheduler_thread(void* arg);
 
 #endif /* MASTER_H */

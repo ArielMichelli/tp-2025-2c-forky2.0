@@ -20,13 +20,15 @@ typedef struct {
     t_list* clientes;
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
+    t_list* workers_idle;
+    pthread_mutex_t* workers_idle_mutex;
 } check_conn_args_t;
 
 extern pthread_mutex_t clientes_mutex;
 
 int create_server(t_log *logger, t_config_master *config);
 t_client_connection* accept_clients(t_log *logger, int server_socket, t_list *clientes, int *next_id);
-void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex);
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_idle, pthread_mutex_t* workers_idle_mutex);
 
 // Nuevas funciones para manejo de diferentes tipos de clientes
 int handle_client_connection(t_log *logger, int client_socket);
