@@ -14,6 +14,7 @@
 #include <string.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <time.h>
 
 typedef enum {
     CLIENT_TYPE_QUERY_CONTROL,
@@ -42,7 +43,10 @@ typedef struct {
     int worker_socket;
     char* query_path;
     uint32_t priority;
-    bool is_active;
+    uint32_t original_priority;  // Prioridad inicial (antes de aging)
+    bool is_active;              // false = READY, true = EXEC
+    uint32_t pc;                 // Program Counter (para reanudación tras desalojo)
+    time_t ready_since;          // Timestamp cuando entró a READY (para aging)
 } t_query_session;
 
 typedef struct {
@@ -67,20 +71,27 @@ typedef struct {
     pthread_mutex_t* next_id_mutex;
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
-    t_list *workers_idle;
-    pthread_mutex_t* workers_idle_mutex;
+    t_list *workers_list;
+    pthread_mutex_t* workers_list_mutex;
 } t_client_handler_args;
 
 typedef struct {
     t_log* logger;
     t_list* query_sessions;
     pthread_mutex_t* query_sessions_mutex;
-    t_list* workers_idle;
-    pthread_mutex_t* workers_idle_mutex;
+    t_list* workers_list;
+    pthread_mutex_t* workers_list_mutex;
+    int tiempo_aging_ms;  // Tiempo de aging en milisegundos
 } t_scheduler_args;
 
 t_config_master* cargar_configuracion(char* path_config);
 void* handle_client_thread(void* arg);
 void* scheduler_thread(void* arg);
+void* scheduler_priority_thread(void* arg);
+void* aging_thread(void* arg);
+
+// Funciones de cleanup de recursos
+void free_query_session(t_query_session* session);
+void free_worker_info(t_worker_info* worker);
 
 #endif /* MASTER_H */

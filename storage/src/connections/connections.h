@@ -8,12 +8,10 @@
 typedef struct {
     int fd;
     uint32_t id;
+    char* punto_montaje;
 } worker_data_t;
 
-void loop_aceptar_workers(int server_fd, uint32_t block_size);
-int create_storage_server(t_log *logger, int listen_port);
-
-void loop_aceptar_workers(int server_fd, uint32_t block_size);
+void loop_aceptar_workers(int server_fd, uint32_t block_size, const char* punto_montaje);
 
 int create_storage_server(t_log *logger, int listen_port);
 

@@ -36,6 +36,18 @@ int main(int argc, char *argv[])
     logger_info(logger, "Mod OK.", meta_core);
     metadata_clear(meta_core);
 
+    // Validar algoritmo de planificación
+    if (strcmp(config->algoritmo_planning, "FIFO") != 0 && 
+        strcmp(config->algoritmo_planning, "PRIORIDADES") != 0)
+    {
+        t_metadata *meta_err = metadata_create(LOG_CORE);
+        metadata_add(meta_err, "Algoritmo_Invalido", string_from_format("%s", config->algoritmo_planning));
+        logger_error(logger, "## ALGORITMO_PLANIFICACION debe ser FIFO o PRIORIDADES", meta_err);
+        metadata_clear(meta_err);
+        log_error(logger, "Configuración inválida. Terminando ejecución.");
+        return EXIT_FAILURE;
+    }
+
     // Crear servidor de query controls
     int server_socket = create_server(logger, config);
     if (server_socket < 0)
@@ -62,22 +74,63 @@ int main(int argc, char *argv[])
     int worker_count = 0;
     pthread_mutex_t worker_count_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-    // Lista de workers idle (disponibles para asignar queries)
-    t_list *workers_idle = list_create();
-    pthread_mutex_t workers_idle_mutex = PTHREAD_MUTEX_INITIALIZER;
+    // Lista de workers (disponibles y ocupados)
+    t_list *workers_list = list_create();
+    pthread_mutex_t workers_list_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-    launch_check_connections_thread(logger, clientes, &worker_count, &worker_count_mutex, workers_idle, &workers_idle_mutex);
+    launch_check_connections_thread(logger, clientes, &worker_count, &worker_count_mutex, workers_list, &workers_list_mutex, query_sessions, &query_sessions_mutex);
 
-    // Lanzar thread del scheduler FIFO
+    // Preparar argumentos del scheduler
     pthread_t scheduler_tid;
     t_scheduler_args *scheduler_args = malloc(sizeof(t_scheduler_args));
+    if (!scheduler_args) {
+        log_error(logger, "Error de memoria al crear scheduler_args");
+        return EXIT_FAILURE;
+    }
     scheduler_args->logger = logger;
     scheduler_args->query_sessions = query_sessions;
     scheduler_args->query_sessions_mutex = &query_sessions_mutex;
-    scheduler_args->workers_idle = workers_idle;
-    scheduler_args->workers_idle_mutex = &workers_idle_mutex;
-    pthread_create(&scheduler_tid, NULL, scheduler_thread, scheduler_args);
-    pthread_detach(scheduler_tid);
+    scheduler_args->workers_list = workers_list;
+    scheduler_args->workers_list_mutex = &workers_list_mutex;
+    scheduler_args->tiempo_aging_ms = config->tiempo_aging;
+
+    // Lanzar el scheduler según ALGORITMO_PLANIFICACION
+    if (strcmp(config->algoritmo_planning, "FIFO") == 0)
+    {
+        pthread_create(&scheduler_tid, NULL, scheduler_thread, scheduler_args);
+        pthread_detach(scheduler_tid);
+        
+        t_metadata *meta_sched = metadata_create(LOG_CORE);
+        logger_info(logger, "## Scheduler FIFO lanzado", meta_sched);
+        metadata_clear(meta_sched);
+    }
+    else if (strcmp(config->algoritmo_planning, "PRIORIDADES") == 0)
+    {
+        pthread_create(&scheduler_tid, NULL, scheduler_priority_thread, scheduler_args);
+        pthread_detach(scheduler_tid);
+        
+        // Lanzar aging_thread solo para PRIORIDADES
+        pthread_t aging_tid;
+        t_scheduler_args *aging_args = malloc(sizeof(t_scheduler_args));
+        if (!aging_args) {
+            log_error(logger, "Error de memoria al crear aging_args");
+            return EXIT_FAILURE;
+        }
+        // Copiar los mismos argumentos
+        aging_args->logger = logger;
+        aging_args->query_sessions = query_sessions;
+        aging_args->query_sessions_mutex = &query_sessions_mutex;
+        aging_args->workers_list = workers_list;
+        aging_args->workers_list_mutex = &workers_list_mutex;
+        aging_args->tiempo_aging_ms = config->tiempo_aging;
+        
+        pthread_create(&aging_tid, NULL, aging_thread, aging_args);
+        pthread_detach(aging_tid);
+        
+        t_metadata *meta_sched = metadata_create(LOG_CORE);
+        logger_info(logger, "## Scheduler PRIORIDADES y Aging Thread lanzados", meta_sched);
+        metadata_clear(meta_sched);
+    }
 
     while (true)
     {
@@ -87,6 +140,12 @@ int main(int argc, char *argv[])
             // Procesar el cliente en un hilo separado para mantener conexión persistente
             pthread_t client_thread;
             t_client_handler_args *args = malloc(sizeof(t_client_handler_args));
+            if (!args) {
+                log_error(logger, "Error de memoria al crear client_handler_args");
+                // El cliente quedará conectado pero sin thread handler
+                // En producción podríamos cerrar la conexión aquí
+                continue;
+            }
             args->logger = logger;
             args->client = nuevo_cliente;
             args->query_sessions = query_sessions;
@@ -95,8 +154,8 @@ int main(int argc, char *argv[])
             args->next_id_mutex = &query_next_id_mutex;
             args->worker_count = &worker_count;
             args->worker_count_mutex = &worker_count_mutex;
-            args->workers_idle = workers_idle;
-            args->workers_idle_mutex = &workers_idle_mutex;
+            args->workers_list = workers_list;
+            args->workers_list_mutex = &workers_list_mutex;
 
             pthread_create(&client_thread, NULL, handle_client_thread, args);
             pthread_detach(client_thread);
@@ -154,12 +213,35 @@ void *handle_client_thread(void *arg)
 
             // Crear el t_query_session
             t_query_session *session = malloc(sizeof(t_query_session));
+            if (!session) {
+                t_metadata *m = metadata_create(LOG_CORE);
+                metadata_add(m, "QueryID", string_from_format("%u", assigned_id));
+                logger_error(logger, "Error de memoria al crear query_session", m);
+                metadata_clear(m);
+                free(query_path);
+                free(args);
+                return NULL;
+            }
+            
             session->query_id = assigned_id;
             session->querycontrol_socket = client->socket_conn;
             session->worker_socket = -1;
             session->query_path = string_duplicate(query_path);
+            if (!session->query_path) {
+                t_metadata *m = metadata_create(LOG_CORE);
+                metadata_add(m, "QueryID", string_from_format("%u", assigned_id));
+                logger_error(logger, "Error de memoria al duplicar query_path", m);
+                metadata_clear(m);
+                free(session);
+                free(query_path);
+                free(args);
+                return NULL;
+            }
             session->priority = priority;
+            session->original_priority = priority;  // Guardar prioridad inicial para aging
             session->is_active = false;
+            session->pc = 0;                        // PC inicial en 0 (nueva query)
+            session->ready_since = time(NULL);      // Timestamp de entrada a READY
 
             // Agregar a query_sessions protegido por mutex
             if (args->query_sessions && args->query_sessions_mutex)
@@ -192,8 +274,7 @@ void *handle_client_thread(void *arg)
                     }
                     pthread_mutex_unlock(args->query_sessions_mutex);
                 }
-                free(session->query_path);
-                free(session);
+                free_query_session(session);
                 free(query_path);
                 free(args);
                 return NULL;
@@ -251,15 +332,22 @@ void *handle_client_thread(void *arg)
 
                 // Agregar worker a lista de workers idle (disponible para asignación)
                 t_worker_info *worker_info = malloc(sizeof(t_worker_info));
-                worker_info->worker_id = worker_id;
-                worker_info->socket_conn = client->socket_conn;
-                worker_info->is_busy = false;
+                if (!worker_info) {
+                    t_metadata *m_err = metadata_create(LOG_CORE);
+                    metadata_add(m_err, "WorkerID", string_from_format("%u", worker_id));
+                    logger_error(logger, "Error de memoria al crear worker_info", m_err);
+                    metadata_clear(m_err);
+                } else {
+                    worker_info->worker_id = worker_id;
+                    worker_info->socket_conn = client->socket_conn;
+                    worker_info->is_busy = false;
 
-                if (args->workers_idle && args->workers_idle_mutex)
-                {
-                    pthread_mutex_lock(args->workers_idle_mutex);
-                    list_add(args->workers_idle, worker_info);
-                    pthread_mutex_unlock(args->workers_idle_mutex);
+                    if (args->workers_list && args->workers_list_mutex)
+                    {
+                        pthread_mutex_lock(args->workers_list_mutex);
+                        list_add(args->workers_list, worker_info);
+                        pthread_mutex_unlock(args->workers_list_mutex);
+                    }
                 }
             }
         }
@@ -308,28 +396,28 @@ void *handle_client_thread(void *arg)
                         if (protocol_send_query_result(completed_session->querycontrol_socket,
                                                        completed_query_id, result) == 0)
                         {
-                            // Log obligatorio: Query completada
+                            // Log obligatorio: Finalización de Query
                             t_metadata *m = metadata_create(LOG_CORE);
                             metadata_add(m, "QueryID", string_from_format("%u", completed_query_id));
                             metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Query completada y resultado enviado", m);
+                            logger_info(logger, "## Se terminó la Query %u, en el Worker %u", completed_query_id);
                             metadata_clear(m);
                         }
 
                         // Marcar worker como disponible nuevamente
-                        if (args->workers_idle && args->workers_idle_mutex)
+                        if (args->workers_list && args->workers_list_mutex)
                         {
-                            pthread_mutex_lock(args->workers_idle_mutex);
-                            for (int i = 0; i < list_size(args->workers_idle); i++)
+                            pthread_mutex_lock(args->workers_list_mutex);
+                            for (int i = 0; i < list_size(args->workers_list); i++)
                             {
-                                t_worker_info *winfo = list_get(args->workers_idle, i);
+                                t_worker_info *winfo = list_get(args->workers_list, i);
                                 if (winfo->socket_conn == client->socket_conn)
                                 {
                                     winfo->is_busy = false;
                                     break;
                                 }
                             }
-                            pthread_mutex_unlock(args->workers_idle_mutex);
+                            pthread_mutex_unlock(args->workers_list_mutex);
                         }
 
                         // Marcar session como inactiva o removerla
@@ -345,9 +433,140 @@ void *handle_client_thread(void *arg)
                         free(result);
                 }
             }
+            else if (peek_res > 0 && op_peek == OP_QUERY_READ_MESSAGE)
+            {
+                // Worker envía mensaje de lectura intermedio
+                uint32_t query_id = 0;
+                char *read_data = NULL;
+
+                if (protocol_recv_query_read_message(client->socket_conn, &query_id, &read_data) == 0)
+                {
+                    // Buscar la session correspondiente
+                    t_query_session *session = NULL;
+
+                    if (args->query_sessions && args->query_sessions_mutex)
+                    {
+                        pthread_mutex_lock(args->query_sessions_mutex);
+                        for (int i = 0; i < list_size(args->query_sessions); i++)
+                        {
+                            t_query_session *sess = list_get(args->query_sessions, i);
+                            if (sess->query_id == query_id)
+                            {
+                                session = sess;
+                                break;
+                            }
+                        }
+                        pthread_mutex_unlock(args->query_sessions_mutex);
+                    }
+
+                    if (session && read_data)
+                    {
+                        // Reenviar mensaje de lectura al QueryControl
+                        if (protocol_send_query_read_message(session->querycontrol_socket,
+                                                            query_id, read_data) == 0)
+                        {
+                            // Log obligatorio: Envío de lectura a Query Control
+                            t_metadata *m = metadata_create(LOG_CORE);
+                            metadata_add(m, "QueryID", string_from_format("%u", query_id));
+                            metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
+                            logger_info(logger, "## Se envía un mensaje de lectura de la Query en el Worker al Query Control", m);
+                            metadata_clear(m);
+                        }
+                    }
+
+                    if (read_data)
+                        free(read_data);
+                }
+            }
         }
 
         usleep(200000); // 200ms para no saturar CPU
+    }
+
+    // ===== MANEJO DE DESCONEXIÓN =====
+    
+    // Si es un Query Control que se desconectó
+    if (client->type == CLIENT_TYPE_QUERY_CONTROL)
+    {
+        // Buscar la query asociada a este QueryControl
+        t_query_session *disconnected_session = NULL;
+        
+        if (args->query_sessions && args->query_sessions_mutex)
+        {
+            pthread_mutex_lock(args->query_sessions_mutex);
+            for (int i = 0; i < list_size(args->query_sessions); i++)
+            {
+                t_query_session *sess = list_get(args->query_sessions, i);
+                if (sess && sess->querycontrol_socket == client->socket_conn)
+                {
+                    disconnected_session = sess;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(args->query_sessions_mutex);
+        }
+        
+        if (disconnected_session)
+        {
+            // Obtener nivel de multiprocesamiento actual
+            int current_workers = 0;
+            if (args->worker_count && args->worker_count_mutex)
+            {
+                pthread_mutex_lock(args->worker_count_mutex);
+                current_workers = *args->worker_count;
+                pthread_mutex_unlock(args->worker_count_mutex);
+            }
+            
+            // Log obligatorio: Desconexión de Query Control
+            t_metadata *m = metadata_create(LOG_CORE);
+            metadata_add(m, "QueryID", string_from_format("%u", disconnected_session->query_id));
+            metadata_add(m, "Prioridad", string_from_format("%u", disconnected_session->priority));
+            metadata_add(m, "NivelMultiprocesamiento", string_from_format("%d", current_workers));
+            logger_info(logger, "## Se desconecta un Query Control. Se finaliza la Query", m);
+            metadata_clear(m);
+            
+            // Si la query está en ejecución (EXEC), debemos notificar al Worker
+            if (disconnected_session->is_active && disconnected_session->worker_socket > 0)
+            {
+                // TODO: Implementar OP_MASTER_CANCEL para desalojar query
+                // Por ahora solo marcamos como inactiva
+                // En una implementación completa:
+                // protocol_send_master_cancel(disconnected_session->worker_socket, disconnected_session->query_id);
+                
+                // Liberar el worker
+                if (args->workers_list && args->workers_list_mutex)
+                {
+                    pthread_mutex_lock(args->workers_list_mutex);
+                    for (int i = 0; i < list_size(args->workers_list); i++)
+                    {
+                        t_worker_info *winfo = list_get(args->workers_list, i);
+                        if (winfo && winfo->socket_conn == disconnected_session->worker_socket)
+                        {
+                            winfo->is_busy = false;
+                            break;
+                        }
+                    }
+                    pthread_mutex_unlock(args->workers_list_mutex);
+                }
+            }
+            
+            // Remover la session de la lista
+            if (args->query_sessions && args->query_sessions_mutex)
+            {
+                pthread_mutex_lock(args->query_sessions_mutex);
+                for (int i = 0; i < list_size(args->query_sessions); i++)
+                {
+                    t_query_session *sess = list_get(args->query_sessions, i);
+                    if (sess == disconnected_session)
+                    {
+                        list_remove(args->query_sessions, i);
+                        free_query_session(disconnected_session);
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(args->query_sessions_mutex);
+            }
+        }
     }
 
     meta = metadata_create(LOG_SOCKET);
@@ -358,6 +577,323 @@ void *handle_client_thread(void *arg)
     free(args);
     return NULL;
 }
+
+/* ========================================================================== */
+/*                     COMPARADOR PARA SCHEDULER DE PRIORIDADES               */
+/* ========================================================================== */
+
+/**
+ * @brief Comparador para ordenar queries por prioridad (menor valor = mayor prioridad)
+ * @param a Primera query session
+ * @param b Segunda query session
+ * @return Negativo si a < b, positivo si a > b, 0 si iguales
+ * @note Menor número = mayor prioridad (1 es mayor prioridad que 5)
+ */
+bool priority_comparator(void *a, void *b)
+{
+    t_query_session *sess_a = (t_query_session *)a;
+    t_query_session *sess_b = (t_query_session *)b;
+    
+    if (!sess_a || !sess_b) return false;
+    
+    // Menor priority numérico = mayor prioridad real
+    return sess_a->priority < sess_b->priority;
+}
+
+/* ========================================================================== */
+/*                     SCHEDULER CON PRIORIDADES Y PREEMPTION                 */
+/* ========================================================================== */
+
+/**
+ * @brief Thread del scheduler con prioridades y desalojo (preemption)
+ * @param arg Puntero a t_scheduler_args con los recursos compartidos
+ * @return NULL
+ * @note Implementa algoritmo de prioridades con preemption y actualización de ready_since
+ */
+void *scheduler_priority_thread(void *arg)
+{
+    t_scheduler_args *args = (t_scheduler_args *)arg;
+
+    if (!args)
+    {
+        return NULL;
+    }
+
+    t_log *logger = args->logger;
+    t_list *query_sessions = args->query_sessions;
+    pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
+    t_list *workers_list = args->workers_list;
+    pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
+
+    t_metadata *meta = metadata_create(LOG_CORE);
+    logger_info(logger, "## Scheduler PRIORIDADES iniciado", meta);
+    metadata_clear(meta);
+
+    while (true)
+    {
+        usleep(100000); // 100ms - revisar cada 0.1 segundos
+
+        t_query_session *highest_priority_query = NULL;
+        t_query_session *active_query_to_evict = NULL;
+        t_worker_info *worker_to_evict_from = NULL;
+
+        // FASE 1: Ordenar y encontrar la query más prioritaria READY
+        if (query_sessions && query_sessions_mutex)
+        {
+            pthread_mutex_lock(query_sessions_mutex);
+            
+            // Ordenar por prioridad (menor número = mayor prioridad)
+            list_sort(query_sessions, priority_comparator);
+            
+            // Buscar la query más prioritaria que NO esté activa
+            for (int i = 0; i < list_size(query_sessions); i++)
+            {
+                t_query_session *sess = list_get(query_sessions, i);
+                if (sess && !sess->is_active)
+                {
+                    highest_priority_query = sess;
+                    break; // Ya está ordenada, la primera no activa es la más prioritaria
+                }
+            }
+            
+            pthread_mutex_unlock(query_sessions_mutex);
+        }
+
+        // Si no hay queries pendientes, continuar
+        if (!highest_priority_query)
+        {
+            continue;
+        }
+
+        // FASE 2: Verificar si hay que desalojar (preemption)
+        int evict_worker_socket = -1;
+        uint32_t evict_query_id = 0;
+        
+        if (query_sessions && query_sessions_mutex && workers_list && workers_list_mutex)
+        {
+            pthread_mutex_lock(query_sessions_mutex);
+            
+            // Buscar si hay query activa con menor prioridad (mayor número)
+            for (int i = 0; i < list_size(query_sessions); i++)
+            {
+                t_query_session *sess = list_get(query_sessions, i);
+                if (sess && sess->is_active && sess->priority > highest_priority_query->priority)
+                {
+                    active_query_to_evict = sess;
+                    evict_worker_socket = sess->worker_socket;
+                    evict_query_id = sess->query_id;
+                    break; // Desalojar la primera que encontremos con menor prioridad
+                }
+            }
+            
+            pthread_mutex_unlock(query_sessions_mutex);
+            
+            // Si encontramos query para desalojar, buscar el worker asociado
+            if (active_query_to_evict && evict_worker_socket > 0)
+            {
+                pthread_mutex_lock(workers_list_mutex);
+                
+                for (int i = 0; i < list_size(workers_list); i++)
+                {
+                    t_worker_info *winfo = list_get(workers_list, i);
+                    if (winfo && winfo->socket_conn == evict_worker_socket)
+                    {
+                        worker_to_evict_from = winfo;
+                        break;
+                    }
+                }
+                
+                pthread_mutex_unlock(workers_list_mutex);
+                
+                // DESALOJO: enviar OP_MASTER_EVICT
+                if (worker_to_evict_from)
+                {
+                    if (protocol_send_master_evict(worker_to_evict_from->socket_conn, 
+                                                   evict_query_id) == 0)
+                    {
+                        // Esperar ACK con PC actualizado
+                        uint32_t evicted_query_id = 0;
+                        uint32_t evicted_pc = 0;
+                        
+                        if (protocol_recv_worker_evict_ack(worker_to_evict_from->socket_conn,
+                                                           &evicted_query_id, &evicted_pc) == 0)
+                        {
+                            pthread_mutex_lock(query_sessions_mutex);
+                            
+                            // Actualizar la query desalojada
+                            active_query_to_evict->is_active = false;
+                            active_query_to_evict->pc = evicted_pc; // Guardar PC
+                            active_query_to_evict->ready_since = time(NULL); // Actualizar timestamp para aging
+                            active_query_to_evict->worker_socket = -1;
+                            
+                            pthread_mutex_unlock(query_sessions_mutex);
+                            
+                            // Liberar el worker
+                            pthread_mutex_lock(workers_list_mutex);
+                            worker_to_evict_from->is_busy = false;
+                            pthread_mutex_unlock(workers_list_mutex);
+                            
+                            // Log de desalojo
+                            t_metadata *m = metadata_create(LOG_CORE);
+                            metadata_add(m, "QueryID_Desalojada", string_from_format("%u", active_query_to_evict->query_id));
+                            metadata_add(m, "Prioridad_Desalojada", string_from_format("%u", active_query_to_evict->priority));
+                            metadata_add(m, "PC_Guardado", string_from_format("%u", evicted_pc));
+                            metadata_add(m, "QueryID_Prioritaria", string_from_format("%u", highest_priority_query->query_id));
+                            metadata_add(m, "Prioridad_Nueva", string_from_format("%u", highest_priority_query->priority));
+                            logger_info(logger, "## Desalojo (Preemption) ejecutado", m);
+                            metadata_clear(m);
+                        }
+                    }
+                }
+            }
+        }
+
+        // FASE 3: Asignar query más prioritaria a worker disponible
+        t_worker_info *available_worker = NULL;
+
+        if (workers_list && workers_list_mutex)
+        {
+            pthread_mutex_lock(workers_list_mutex);
+            for (int i = 0; i < list_size(workers_list); i++)
+            {
+                t_worker_info *winfo = list_get(workers_list, i);
+                if (winfo && !winfo->is_busy)
+                {
+                    available_worker = winfo;
+                    winfo->is_busy = true; // Marcar como ocupado
+                    break;
+                }
+            }
+            pthread_mutex_unlock(workers_list_mutex);
+        }
+
+        // Si hay worker disponible, asignar la query prioritaria
+        if (available_worker)
+        {
+            // Asignar query al worker con PC (puede ser 0 si es nueva, o > 0 si fue desalojada)
+            if (protocol_send_master_path(available_worker->socket_conn,
+                                          highest_priority_query->query_path,
+                                          highest_priority_query->pc) == 0)
+            {
+                // Marcar query como activa
+                pthread_mutex_lock(query_sessions_mutex);
+                highest_priority_query->is_active = true;
+                highest_priority_query->worker_socket = available_worker->socket_conn;
+                pthread_mutex_unlock(query_sessions_mutex);
+
+                // Log obligatorio: Asignación de query
+                t_metadata *m = metadata_create(LOG_CORE);
+                metadata_add(m, "QueryID", string_from_format("%u", highest_priority_query->query_id));
+                metadata_add(m, "Prioridad", string_from_format("%u", highest_priority_query->priority));
+                metadata_add(m, "PC", string_from_format("%u", highest_priority_query->pc));
+                metadata_add(m, "WorkerID", string_from_format("%u", available_worker->worker_id));
+                logger_info(logger, "## Se envía la Query al Worker", m);
+                metadata_clear(m);
+            }
+            else
+            {
+                // Si falla el envío, liberar el worker
+                pthread_mutex_lock(workers_list_mutex);
+                available_worker->is_busy = false;
+                pthread_mutex_unlock(workers_list_mutex);
+            }
+        }
+    }
+
+    return NULL;
+}
+
+/* ========================================================================== */
+/*                     AGING THREAD (ENVEJECIMIENTO DE PRIORIDADES)           */
+/* ========================================================================== */
+
+/**
+ * @brief Thread de aging que incrementa la prioridad de queries READY
+ * @param arg Puntero a t_scheduler_args con los recursos compartidos
+ * @return NULL
+ * @note Se ejecuta cada TIEMPO_ENVEJECIMIENTO milisegundos
+ * @note Solo decrementa priority si es > 1 (1 es la máxima prioridad)
+ */
+void *aging_thread(void *arg)
+{
+    t_scheduler_args *args = (t_scheduler_args *)arg;
+
+    if (!args)
+    {
+        return NULL;
+    }
+
+    t_log *logger = args->logger;
+    t_list *query_sessions = args->query_sessions;
+    pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
+    int tiempo_aging_ms = args->tiempo_aging_ms;
+    
+    t_metadata *meta = metadata_create(LOG_CORE);
+    metadata_add(meta, "TIEMPO_AGING_ms", string_from_format("%d", tiempo_aging_ms));
+    logger_info(logger, "## Aging Thread iniciado", meta);
+    metadata_clear(meta);
+
+    while (true)
+    {
+        // Dormir por TIEMPO_AGING milisegundos
+        //usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
+        
+        if (query_sessions && query_sessions_mutex)
+        {-
+            pthread_mutex_lock(query_sessions_mutex);
+            
+            time_t current_time = time(NULL);
+            int queries_aged = 0;
+            
+            // Iterar todas las queries
+            for (int i = 0; i < list_size(query_sessions); i++)
+            {
+                t_query_session *sess = list_get(query_sessions, i);
+                
+                if (sess && !sess->is_active && sess->priority > 1)
+                {
+                    // Calcular tiempo en READY (en segundos)
+                    double time_in_ready = difftime(current_time, sess->ready_since);
+                    
+                    // Convertir TIEMPO_AGING de ms a segundos para comparar
+                    double aging_threshold_sec = tiempo_aging_ms / 1000.0;
+                    
+                    if (time_in_ready >= aging_threshold_sec)
+                    {
+                        sess->priority--; // Incrementar prioridad (menor número)
+                        sess->ready_since = current_time; // Reiniciar contador
+                        queries_aged++;
+                        
+                        // Log de aging
+                        t_metadata *m = metadata_create(LOG_CORE);
+                        metadata_add(m, "QueryID", string_from_format("%u", sess->query_id));
+                        metadata_add(m, "Prioridad_Anterior", string_from_format("%u", sess->priority + 1));
+                        metadata_add(m, "Prioridad_Nueva", string_from_format("%u", sess->priority));
+                        metadata_add(m, "Tiempo_en_READY_seg", string_from_format("%.1f", time_in_ready));
+                        logger_info(logger, "## Aging aplicado a Query", m);
+                        metadata_clear(m);
+                    }
+                }
+            }
+            
+            pthread_mutex_unlock(query_sessions_mutex);
+            
+            if (queries_aged > 0)
+            {
+                t_metadata *m = metadata_create(LOG_CORE);
+                metadata_add(m, "Queries_Envejecidas", string_from_format("%d", queries_aged));
+                logger_info(logger, "## Ciclo de Aging completado", m);
+                metadata_clear(m);
+            }
+        }
+    }
+
+    return NULL;
+}
+
+/* ========================================================================== */
+/*                     SCHEDULER FIFO (ORIGINAL)                              */
+/* ========================================================================== */
 
 void *scheduler_thread(void *arg)
 {
@@ -371,8 +907,8 @@ void *scheduler_thread(void *arg)
     t_log *logger = args->logger;
     t_list *query_sessions = args->query_sessions;
     pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
-    t_list *workers_idle = args->workers_idle;
-    pthread_mutex_t *workers_idle_mutex = args->workers_idle_mutex;
+    t_list *workers_list = args->workers_list;
+    pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
 
     t_metadata *meta = metadata_create(LOG_CORE);
     logger_info(logger, "## Scheduler FIFO iniciado", meta);
@@ -405,12 +941,12 @@ void *scheduler_thread(void *arg)
         {
             t_worker_info *available_worker = NULL;
 
-            if (workers_idle && workers_idle_mutex)
+            if (workers_list && workers_list_mutex)
             {
-                pthread_mutex_lock(workers_idle_mutex);
-                for (int i = 0; i < list_size(workers_idle); i++)
+                pthread_mutex_lock(workers_list_mutex);
+                for (int i = 0; i < list_size(workers_list); i++)
                 {
-                    t_worker_info *winfo = list_get(workers_idle, i);
+                    t_worker_info *winfo = list_get(workers_list, i);
                     if (winfo && !winfo->is_busy)
                     {
                         available_worker = winfo;
@@ -418,7 +954,7 @@ void *scheduler_thread(void *arg)
                         break;                 // FIFO: tomamos el primer worker disponible
                     }
                 }
-                pthread_mutex_unlock(workers_idle_mutex);
+                pthread_mutex_unlock(workers_list_mutex);
             }
 
             // Si hay worker disponible, asignar la query
@@ -427,7 +963,7 @@ void *scheduler_thread(void *arg)
                 // Asignar query al worker
                 if (protocol_send_master_path(available_worker->socket_conn,
                                               pending_query->query_path,
-                                              pending_query->query_id) == 0)
+                                              pending_query->pc) == 0)
                 {
                     // Marcar query como activa
                     pthread_mutex_lock(query_sessions_mutex);
@@ -438,21 +974,60 @@ void *scheduler_thread(void *arg)
                     // Log obligatorio: Asignación de query
                     t_metadata *m = metadata_create(LOG_CORE);
                     metadata_add(m, "QueryID", string_from_format("%u", pending_query->query_id));
+                    metadata_add(m, "Prioridad", string_from_format("%u", pending_query->priority));
                     metadata_add(m, "WorkerID", string_from_format("%u", available_worker->worker_id));
-                    metadata_add(m, "QueryPath", string_from_format("%s", pending_query->query_path));
-                    logger_info(logger, "## Query asignada a Worker (FIFO)", m);
+                    logger_info(logger, "## Se envía la Query al Worker", m);
                     metadata_clear(m);
                 }
                 else
                 {
                     // Si falla el envío, liberar el worker
-                    pthread_mutex_lock(workers_idle_mutex);
+                    pthread_mutex_lock(workers_list_mutex);
                     available_worker->is_busy = false;
-                    pthread_mutex_unlock(workers_idle_mutex);
+                    pthread_mutex_unlock(workers_list_mutex);
                 }
             }
         }
     }
 
     return NULL;
+}
+
+/* ========================================================================== */
+/*                     FUNCIONES DE CLEANUP DE RECURSOS                       */
+/* ========================================================================== */
+
+/**
+ * @brief Libera una query_session y sus recursos asociados
+ * @param session Puntero a la sesión a liberar (puede ser NULL)
+ * @note Thread-safe: el caller debe tener el mutex de query_sessions si está en la lista
+ */
+void free_query_session(t_query_session* session) {
+    if (!session) {
+        return;
+    }
+    
+    // Liberar el path si existe
+    if (session->query_path) {
+        free(session->query_path);
+        session->query_path = NULL;
+    }
+    
+    // Liberar la estructura
+    free(session);
+}
+
+/**
+ * @brief Libera un worker_info y sus recursos asociados
+ * @param worker Puntero al worker_info a liberar (puede ser NULL)
+ * @note Thread-safe: el caller debe tener el mutex de workers_list si está en la lista
+ */
+void free_worker_info(t_worker_info* worker) {
+    if (!worker) {
+        return;
+    }
+    
+    // Por ahora solo liberamos la estructura
+    // Si en el futuro worker_info tiene campos dinámicos, se liberarían aquí
+    free(worker);
 }

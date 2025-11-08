@@ -6,10 +6,9 @@
 
 int connect_storage_server(t_log *logger, t_config_worker *config)
 {
-    if (!logger || !config) {
-        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
-        logger_error(logger, "Logger o config nulos en connect_storage_server", meta);
-        metadata_destroy(meta);
+    if (!logger || !config)
+    {
+        log_error(logger, "[SOCKET] Logger o config nulos en connect_storage_server.");
         return -1;
     }
 
@@ -17,75 +16,70 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     int server = create_connection(logger, puerto_str, config->ip_storage);
     free(puerto_str);
 
-    if (server < 0) {
-        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
-        metadata_add(meta, "ip_storage", config->ip_storage);
-        char puerto[16];
-        snprintf(puerto, sizeof(puerto), "%d", config->puerto_storage);
-        metadata_add(meta, "puerto_storage", puerto);
-
-        logger_error(logger, "Error al conectar con Storage", meta);
-        metadata_destroy(meta);
+    if (server < 0)
+    {
+        log_error(logger,
+                  "[SOCKET] Error al conectar con Storage. host=%s puerto=%d",
+                  config->ip_storage,
+                  config->puerto_storage);
         return -1;
     }
 
-    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
-    char puerto[16];
-    snprintf(puerto, sizeof(puerto), "%d", config->puerto_storage);
-    metadata_add(meta, "prt", puerto);
-    metadata_add(meta, "host", config->ip_storage);
-
-    logger_info(logger, "Conectado exitosamente al 'storage'.", meta);
-    metadata_destroy(meta);
+    log_debug(logger,
+             "[SOCKET] Conectado exitosamente al Storage. host=%s puerto=%d",
+             config->ip_storage,
+             config->puerto_storage);
 
     return server;
 }
 
 void disconnect_storage_server(t_log *logger, int storage_conn)
 {
-    if (storage_conn < 0) {
-        t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
-        metadata_add(meta, "storage_conn", "-1");
-        logger_warning(logger, "Conexión inválida o ya cerrada", meta);
-        metadata_destroy(meta);
+    if (storage_conn < 0)
+    {
+        log_warning(logger,
+                    "[SOCKET] Conexión inválida o ya cerrada. storage_conn=%d",
+                    storage_conn);
         return;
     }
 
     destroy_connection(logger, &storage_conn);
 
-    t_metadata *meta = metadata_create_full(LOG_SOCKET, __FILE__, __LINE__);
-    char conn_str[16];
-    snprintf(conn_str, sizeof(conn_str), "%d", storage_conn);
-    metadata_add(meta, "storage_conn", conn_str);
-
-    logger_info(logger, "Desconectado del Storage", meta);
-    metadata_destroy(meta);
+    log_warning(logger,
+             "[SOCKET] Desconectado del Storage. storage_conn=%d",
+             storage_conn);
 }
 
 int is_storage_server_active(t_log *logger, int storage_conn)
 {
-    (void)logger;
-    if (storage_conn < 0) {
+    (void)logger; // no se usa por ahora
+
+    if (storage_conn < 0)
+    {
         return 0;
     }
-    
+
     // TODO: Implementar ping/heartbeat al Storage
     // Por ahora verificamos que el socket esté válido
     char test_byte;
     ssize_t result = recv(storage_conn, &test_byte, 1, MSG_PEEK | MSG_DONTWAIT);
-    
-    if (result == 0) {
+
+    if (result == 0)
+    {
         // Conexión cerrada por el otro extremo
         return 0;
-    } else if (result < 0) {
-        // Si el error es EAGAIN/EWOULDBLOCK, significa que no hay datos pero la conexión está activa
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+    }
+    else if (result < 0)
+    {
+        // Si el error es EAGAIN/EWOULDBLOCK, significa que no hay datos pero la conexión sigue viva
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
             return 1;
         }
-        // Otros errores indican conexión perdida
+        // Otros errores => conexión caída
         return 0;
     }
-    
-    // Hay datos disponibles, conexión activa
+
+    // Hay datos disponibles → conexión activa
     return 1;
 }

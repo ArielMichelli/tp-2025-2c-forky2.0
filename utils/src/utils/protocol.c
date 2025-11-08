@@ -19,7 +19,7 @@ int protocol_send_worker_handshake(int fd, uint32_t worker_id) {
 }
 
 int protocol_recv_worker_handshake(int fd, uint32_t* out_worker_id) {
-    uint8_t op = 0;
+    uint8_t op = ST_ERROR;
     uint32_t id_net = 0;
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_WORKER_HANDSHAKE) return -1;
@@ -30,20 +30,40 @@ int protocol_recv_worker_handshake(int fd, uint32_t* out_worker_id) {
 
 // Storage -> Worker
 int protocol_recv_storage_handshake_ok(int fd, uint32_t* out_block_size) {
-    uint8_t op = 0;
+    uint8_t status = 0;
     uint32_t bs_net = 0;
-    if (recv(fd, &op, 1, 0) <= 0) return -1;
-    if (op != OP_STORAGE_HANDSHAKE_OK) return -1;
-    if (recv(fd, &bs_net, 4, 0) <= 0) return -1;
-    if (out_block_size) *out_block_size = ntohl(bs_net);
+
+    if (recv(fd, &status, 1, MSG_WAITALL) <= 0)
+        return -1;
+
+    if (status == ST_ERROR)
+        return -2; // Error explícito del Storage
+
+    if (status != ST_OK)
+        return -1; // Respuesta inválida
+
+    if (recv(fd, &bs_net, 4, MSG_WAITALL) <= 0)
+        return -1;
+
+    if (out_block_size)
+        *out_block_size = ntohl(bs_net);
+
     return 0;
 }
 
 int protocol_send_storage_handshake_ok(int fd, uint32_t block_size) {
-    uint8_t op = OP_STORAGE_HANDSHAKE_OK;
+    uint8_t op = ST_OK;
     uint32_t bs_net = htonl(block_size);
+
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &bs_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+int protocol_send_storage_handshake_error(int fd) {
+    uint8_t status = ST_ERROR;
+    if (send(fd, &status, 1, MSG_NOSIGNAL) <= 0) return -1;
     return 0;
 }
 
@@ -249,6 +269,59 @@ int protocol_recv_query_result(int fd, uint32_t* out_query_id, char** out_result
     (*out_result)[result_size] = '\0';
     
     return 1;
+}
+
+// Master -> QueryControl: Enviar mensaje de lectura intermedio
+int protocol_send_query_read_message(int fd, uint32_t query_id, const char* read_data) {
+    uint8_t op = OP_QUERY_READ_MESSAGE;                   
+    uint32_t id_net = htonl(query_id);              
+    uint32_t data_len = strlen(read_data);           
+    uint32_t data_len_net = htonl(data_len);    
+
+    if (send(fd, &op, sizeof(uint8_t), MSG_NOSIGNAL) <= 0) return -1;       
+    if (send(fd, &id_net, sizeof(uint32_t), MSG_NOSIGNAL) <= 0) return -1;   
+    if (send(fd, &data_len_net, sizeof(uint32_t), MSG_NOSIGNAL) <= 0) return -1; 
+    if (send(fd, read_data, data_len, MSG_NOSIGNAL) <= 0) return -1;         
+
+    return 0; 
+}
+
+// QueryControl <- Master: Recibir mensaje de lectura intermedio
+int protocol_recv_query_read_message(int fd, uint32_t* out_query_id, char** out_read_data) {
+    uint8_t op = 0;
+    
+    if (recv(fd, &op, sizeof(uint8_t), MSG_WAITALL) != sizeof(uint8_t)) {
+        return -1; 
+    }
+    
+    if (op != OP_QUERY_READ_MESSAGE) {
+        return -1;
+    }
+    
+    uint32_t id_net;
+    if (recv(fd, &id_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t)) {
+        return -1; 
+    }
+    *out_query_id = ntohl(id_net);
+
+    uint32_t data_size_net;
+    if (recv(fd, &data_size_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t)) {
+        return -1; 
+    }
+    uint32_t data_size = ntohl(data_size_net); 
+
+    *out_read_data = malloc(data_size + 1); 
+    if (!*out_read_data) {
+        return -1;
+    }
+    
+    if (recv(fd, *out_read_data, data_size, MSG_WAITALL) != data_size) {
+        free(*out_read_data); 
+        return -1;
+    }
+    (*out_read_data)[data_size] = '\0';
+    
+    return 0;
 }
 
 
@@ -563,7 +636,7 @@ int protocol_recv_query_complete(int fd, uint32_t* out_query_id, char** out_resu
 
     // query_id
     if (recv(fd, &id_net, sizeof id_net, MSG_WAITALL) != sizeof id_net) return -1;
-    out_query_id = ntohl(id_net);
+    *out_query_id = ntohl(id_net);
 
     // result length (bytes, sin '\0' en el wire)
     if (recv(fd, &res_len_net, sizeof res_len_net, MSG_WAITALL) != sizeof res_len_net) return -1;
@@ -588,3 +661,136 @@ int protocol_recv_query_complete(int fd, uint32_t* out_query_id, char** out_resu
     *out_result = buf;
     return 0;
 }
+
+
+////////////////////////* Protocolo de Desalojo */////////////////////////////
+
+
+// Master -> Worker: solicita desalojo de query_id
+int protocol_send_master_evict(int fd, uint32_t query_id) {
+    uint8_t op = OP_MASTER_EVICT;
+    uint32_t qid_net = htonl(query_id);
+
+    if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+// Worker recibe solicitud de desalojo
+int protocol_recv_master_evict(int fd, uint32_t *out_query_id) {
+    if (!out_query_id) return -1;
+
+    uint8_t op = 0;
+    uint32_t qid_net = 0;
+
+    if (recv(fd, &op, 1, 0) <= 0) return -1;
+    if (op != OP_MASTER_EVICT) return -1;
+
+    if (recv(fd, &qid_net, 4, 0) <= 0) return -1;
+    *out_query_id = ntohl(qid_net);
+
+    return 0;
+}
+
+// Worker -> Master: confirma desalojo con PC actual
+int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc) {
+    uint8_t op = OP_WORKER_EVICT_ACK;
+    uint32_t qid_net = htonl(query_id);
+    uint32_t pc_net = htonl(pc);
+
+    if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &pc_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+// Master recibe confirmación de desalojo
+int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc) {
+    if (!out_query_id || !out_pc) return -1;
+
+    uint8_t op = 0;
+    uint32_t qid_net = 0;
+    uint32_t pc_net = 0;
+
+    if (recv(fd, &op, 1, 0) <= 0) return -1;
+    if (op != OP_WORKER_EVICT_ACK) return -1;
+
+    if (recv(fd, &qid_net, 4, 0) <= 0) return -1;
+    *out_query_id = ntohl(qid_net);
+
+    if (recv(fd, &pc_net, 4, 0) <= 0) return -1;
+    *out_pc = ntohl(pc_net);
+
+    return 0;
+}
+
+// Worker -> Master: envía resultado de READ
+int protocol_send_worker_read_result(int fd, uint32_t query_id, const char *file_tag, const void *data, uint32_t size) {
+    uint8_t op = OP_WORKER_READ_RESULT;
+    uint32_t qid_net = htonl(query_id);
+    uint32_t tag_len = strlen(file_tag);
+    uint32_t tag_len_net = htonl(tag_len);
+    uint32_t size_net = htonl(size);
+
+    if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &tag_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, file_tag, tag_len, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &size_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, data, size, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+// Master recibe resultado de READ del Worker
+int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_file_tag, char **out_data, uint32_t *out_size) {
+    if (!out_query_id || !out_file_tag || !out_data || !out_size) return -1;
+
+    uint8_t op = 0;
+    uint32_t qid_net = 0, tag_len_net = 0, size_net = 0;
+
+    if (recv(fd, &op, 1, 0) <= 0) return -1;
+    if (op != OP_WORKER_READ_RESULT) return -1;
+
+    if (recv(fd, &qid_net, 4, 0) <= 0) return -1;
+    *out_query_id = ntohl(qid_net);
+
+    if (recv(fd, &tag_len_net, 4, 0) <= 0) return -1;
+    uint32_t tag_len = ntohl(tag_len_net);
+
+    char *file_tag = malloc(tag_len + 1);
+    if (!file_tag) return -1;
+
+    if (recv_all(fd, file_tag, tag_len) < 0) {
+        free(file_tag);
+        return -1;
+    }
+    file_tag[tag_len] = '\0';
+    *out_file_tag = file_tag;
+
+    if (recv(fd, &size_net, 4, 0) <= 0) {
+        free(file_tag);
+        return -1;
+    }
+    uint32_t data_size = ntohl(size_net);
+    *out_size = data_size;
+
+    char *data = malloc(data_size + 1);
+    if (!data) {
+        free(file_tag);
+        return -1;
+    }
+
+    if (recv_all(fd, data, data_size) < 0) {
+        free(file_tag);
+        free(data);
+        return -1;
+    }
+    data[data_size] = '\0';
+    *out_data = data;
+
+    return 0;
+}
+

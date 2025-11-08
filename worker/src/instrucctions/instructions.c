@@ -1,36 +1,57 @@
 #include "./instructions.h"
+#include <sys/select.h>
+#include <unistd.h>
 
-void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config_worker *config)
+// Declaración estática de función auxiliar
+static t_inst_tipo identificar_instruccion(const char *linea);
+static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_log *logger);
+
+void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *logger, t_config_worker *config, char *id_worker)
 {
-    t_metadata *meta_asignacion = metadata_create(LOG_PROCESS);
-    metadata_add(meta_asignacion, "pc", string_from_format("%d", pc));
-    metadata_add(meta_asignacion, "path", string_from_format("%s", path));
-    logger_info(logger, "Master asignó nuevo path al worker.", meta_asignacion);
-    metadata_clear(meta_asignacion);
-
+    // Lectura del script
     char **instrucciones = leer_script(config->path_scripts, path);
     if (!instrucciones)
     {
-        metadata_add(meta_asignacion, "ruta", string_from_format("%s", path));
-        logger_error(logger, "No se pudo abrir el script", meta_asignacion);
+        log_error(logger, "[PROCESS] [WORKER] No se pudo abrir el script — path=%s", path);
         return;
     }
 
-    for (int i = 0; instrucciones[i]; ++i)
+    log_info(logger, "[PROCESS] [WORKER] Script cargado correctamente — path=%s", path);
+
+    uint32_t query_id = (uint32_t)atoi(id_worker);
+    current_query_id = query_id;  // Setear query_id global para logs de memoria
+
+    // Log de reanudación si PC > 0
+    if (*pc > 0) {
+        log_info(logger, "[PROCESS] [WORKER] Reanudando ejecución desde PC=%d (query desalojada previamente)", *pc);
+    }
+
+    // Ejecución secuencial: comenzar desde el PC guardado (puede ser 0 para nueva query o > 0 para reanudación)
+    for (int i = *pc; instrucciones[i]; ++i)
     {
+        *pc = i;
+
+        // Antes de ejecutar, revisar si Master solicita desalojo
+        if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
+        {
+            log_info(logger, "## Query %u: Desalojada por pedido del Master", query_id);
+            break;
+        }
+
         t_inst_tipo tipo = identificar_instruccion(instrucciones[i]);
-        metadata_add(meta_asignacion, "PC", string_from_format("%d", i));
-        metadata_add(meta_asignacion, "tipo", string_from_format("%s", tipo == INST_CREATE ? "CREATE" : tipo == INST_TRUNCATE ? "TRUNCATE"
-                                                                                                    : tipo == INST_WRITE      ? "WRITE"
-                                                                                                    : tipo == INST_FLUSH      ? "FLUSH"
-                                                                                                    : tipo == INST_COMMIT     ? "COMMIT"
-                                                                                                    : tipo == INST_READ       ? "READ"
-                                                                                                    : tipo == INST_TAG        ? "TAG"
-                                                                                                    : tipo == INST_DELETE     ? "DELETE"
-                                                                                                    : tipo == INST_END        ? "END"
-                                                                                                                              : "UNKNOWN"));
-        logger_info(logger, "Instrucción leida.", meta_asignacion);
-        metadata_clear(meta_asignacion);
+
+        const char *nombre =
+            tipo == INST_CREATE ? "CREATE" : tipo == INST_TRUNCATE ? "TRUNCATE"
+                                         : tipo == INST_WRITE      ? "WRITE"
+                                         : tipo == INST_FLUSH      ? "FLUSH"
+                                         : tipo == INST_COMMIT     ? "COMMIT"
+                                         : tipo == INST_READ       ? "READ"
+                                         : tipo == INST_TAG        ? "TAG"
+                                         : tipo == INST_DELETE     ? "DELETE"
+                                         : tipo == INST_END        ? "END"
+                                                                   : "UNKNOWN";
+
+        log_info(logger, "## Query %u: FETCH - Program Counter: %d - %s", query_id, i, instrucciones[i]);
 
         switch (tipo)
         {
@@ -44,13 +65,14 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
             execute_write(instrucciones[i], logger);
             break;
         case INST_READ:
-            execute_read(instrucciones[i], logger);
-        // case INST_FLUSH:
-        //     execute_flush(instrucciones[i], logger, storage_fd);
+            execute_read(instrucciones[i], logger, storage_fd, master_fd);
             break;
-        // case INST_COMMIT:
-        //     execute_commit(instrucciones[i], logger, storage_fd);
-        //     break; 
+        case INST_FLUSH:
+            execute_flush(instrucciones[i], logger, storage_fd);
+            break;
+        case INST_COMMIT:
+            execute_commit(instrucciones[i], logger, storage_fd);
+            break;
         case INST_TAG:
             execute_tag(instrucciones[i], logger, storage_fd);
             break;
@@ -58,18 +80,64 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config
             execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
+            log_info(logger, "## Query %u: - Instrucción realizada: %s", query_id, instrucciones[i]);
             break;
         default:
+            log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%d texto=%s", i, instrucciones[i]);
             break;
         }
 
-        sleep(3); /* WAIT: 1 segundos entre instrucción e instrucción */
+        // Log obligatorio de instrucción realizada (excepto END que ya tiene su log)
+        if (tipo != INST_END && tipo != INST_UNK) {
+            log_info(logger, "## Query %u: - Instrucción realizada: %s", query_id, nombre);
+        }
+
+        sleep(3); // REMOVE: Pausa controlada entre instrucciones
     }
 
+    // Limpieza
     free(instrucciones[0]);
     free(instrucciones);
+
+    log_info(logger, "[PROCESS] [WORKER] Ejecución del script finalizada — path=%s", path);
 }
 
+// Revisión periódica de desalojo
+static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_log *logger)
+{
+    fd_set set;
+    struct timeval timeout;
+    FD_ZERO(&set);
+    FD_SET(fd, &set);
+    timeout.tv_sec = 0;
+    timeout.tv_usec = 0;
+
+    int ready = select(fd + 1, &set, NULL, NULL, &timeout);
+    if (ready <= 0) {
+        return 0; // No hay actividad de desalojo
+    }
+
+    uint32_t recv_qid = 0;
+    int res = protocol_recv_master_evict(fd, &recv_qid);
+    if (res == 0 && recv_qid == query_id)
+    {
+        if (protocol_send_worker_evict_ack(fd, query_id, pc) == 0)
+        {
+            log_debug(logger, "[EVICT] [WORKER] ACK enviado correctamente — query_id=%u pc=%u", query_id, pc);
+        }
+        else
+        {
+            log_error(logger, "[EVICT] [WORKER] Error al enviar ACK de desalojo — query_id=%u", query_id);
+        }
+
+        return 1; // Desalojo confirmado
+    }
+
+    return 0; // Nada que hacer
+}
+
+
+// Identificación de instrucción
 static t_inst_tipo identificar_instruccion(const char *linea)
 {
     if (strncmp(linea, "CREATE ", 7) == 0)
@@ -155,4 +223,11 @@ char **leer_script(const char *path_scripts, const char *nombre_instruccion)
         return NULL;
     }
     return lineas;
+}
+
+void handle_create_file_tag(const char *origen, const char *destino)
+{ 
+    // Punto de extensión para lógica local antes de comunicarse con Storage
+    (void)origen;
+    (void)destino;
 }

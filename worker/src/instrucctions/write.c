@@ -6,31 +6,35 @@
 
 void execute_write(const char *instruccion, t_log *logger)
 {
+    // Parseo de instrucción
     char copia[256];
     strncpy(copia, instruccion, sizeof(copia) - 1);
     copia[sizeof(copia) - 1] = '\0';
 
-    /* 1. split "WRITE file:tag dir_base contenido" */
-    char *token = strtok(copia, " ");
-    if (!token || strcmp(token, "WRITE") != 0)
-        return;
-
+    // Formato esperado: WRITE file:tag dir_base contenido
+    strtok(copia, " "); // Consumir "WRITE"
     char *file_tag = strtok(NULL, " ");
-    if (!file_tag)
-        return;
-
     char *dir_str = strtok(NULL, " ");
-    if (!dir_str)
-        return;
+    char *contenido = strtok(NULL, ""); // El resto de la línea
 
-    char *contenido = strtok(NULL, ""); /* el resto de la línea */
-    if (!contenido)
+    if (!file_tag || !dir_str || !contenido)
+    {
+        log_error(logger, "[WRITE] [WORKER] Error de sintaxis — Formato esperado: WRITE <file:tag> <dir_base> <contenido>");
         return;
+    }
 
-    /* 2. split file:tag */
+    // Parseo de parámetros
+    char file_tag_original[256];
+    strncpy(file_tag_original, file_tag, sizeof(file_tag_original) - 1);
+    file_tag_original[sizeof(file_tag_original) - 1] = '\0';
+
     char *colon = strchr(file_tag, ':');
     if (!colon)
+    {
+        log_error(logger, "[WRITE] [WORKER] Error de sintaxis — Faltante ':' en parámetro '%s'", file_tag);
         return;
+    }
+
     *colon = '\0';
     const char *file = file_tag;
     const char *tag = colon + 1;
@@ -38,26 +42,21 @@ void execute_write(const char *instruccion, t_log *logger)
     uint32_t dir_base = (uint32_t)atoi(dir_str);
     uint32_t len = strlen(contenido);
 
-    /* 3. log */
-    t_metadata *meta = metadata_create(LOG_PROCESS);
-    metadata_add(meta, "file", file);
-    metadata_add(meta, "tag", tag);
-    metadata_add(meta, "dir", string_from_format("%u", dir_base));
-    metadata_add(meta, "len", string_from_format("%u", len));
-    metadata_add(meta, "tipo", "WRITE");
-    logger_info(logger, "Ejecutando instrucción...", meta);
+    log_info(logger, "[WRITE] [WORKER] Iniciando escritura — File=%s Tag=%s DirBase=%u Tamaño=%u bytes", file, tag, dir_base, len);
 
-    /* 4. escribimos en la Memoria Interna (trae páginas si hace falta) */
-    char full_tag[256];
-    /* ---- convertimos dir_base → página + offset ---- */
+    // Escritura en memoria interna
     uint32_t pagina = dir_base / memoria_worker->tamanio_pagina;
     uint32_t offset = dir_base % memoria_worker->tamanio_pagina;
 
-    /* ---- escribimos ---- */
-    if (memoria_escribir_pagina(full_tag, pagina, offset, contenido, len) < 0)
-        logger_error(logger, "[[WRITE]] Falló escritura en memoria", meta);
-    else
-        logger_info(logger, "[[WRITE]] OK (%u bytes)", meta);
+    log_info(logger, "[WRITE] [WORKER] Resolviendo página=%u offset=%u", pagina, offset);
 
-    metadata_clear(meta);
+    int resultado = memoria_escribir_pagina(file_tag_original, pagina, offset, contenido, len);
+
+    if (resultado < 0)
+    {
+        log_error(logger, "[WRITE] [WORKER] Falló escritura — File=%s Tag=%s DirBase=%u", file, tag, dir_base);
+        return;
+    }
+
+    log_info(logger, "[WRITE] [WORKER] Escritura completada correctamente — %u bytes escritos en memoria", len);
 }

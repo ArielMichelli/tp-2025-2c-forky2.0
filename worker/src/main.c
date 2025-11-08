@@ -12,9 +12,6 @@
 uint32_t out_pc = 0;
 
 // Variable global para el logger
-t_log *logger;
-
-// Variable global para el logger
 t_log* logger;
 
 int main(int argc, char *argv[])
@@ -37,82 +34,65 @@ int main(int argc, char *argv[])
     }
 
     // === Logger ===
-    logger = logger_create("worker.log", "WORKER", log_level_from_string(config->log_level));
-    t_metadata *meta_core = metadata_create(LOG_CORE);
-    t_metadata *meta_socket = metadata_create(LOG_SOCKET);
+    logger = log_create("worker.log", MODULE_NAME, true, log_level_from_string(config->log_level));
 
-    metadata_add(meta_core, "cfg", string_from_format("%s", archivo_config));
-    metadata_add(meta_core, "id", string_from_format("%s", id_worker));
-    logger_info(logger, "Mod Ok.", meta_core);
-    metadata_clear(meta_core);
-    
-    // ACA ARRANCA LAS FUNCIONES Y DECLARACIONES DE LA MEMORIA INTERNA
-    // ========================================
-
-    // === Inicializar Memoria Interna ===
-    // Por ahora usamos un tamaño de página fijo porque no tenemos el Storage conectado
-
-    // ACA ARRANCA LAS FUNCIONES Y DECLARACIONES DE LA MEMORIA INTERNA
-    // ========================================
-
-    // === Inicializar Memoria Interna ===
-    // Por ahora usamos un tamaño de página fijo porque no tenemos el Storage conectado
-
-    // TODO: Obtener tamaño de página del Storage
-    uint32_t tamanio_pagina = 1024; // Valor por defecto temporario
-    t_algoritmo_reemplazo algoritmo = parse_algoritmo_reemplazo(config->algoritmo_reemplazo);
-
-    if (memoria_interna_init(config->tam_memoria, tamanio_pagina, config->retardo_memoria, algoritmo) < 0)
-    {
-        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se pudo inicializar la memoria interna.");
-        abort();
-    }
-
-    // Mostrar información de la memoria inicializada
-    // La podemos comentar por ahora si molesta
-    t_metadata *meta_memoria = metadata_create(LOG_CORE);
-    metadata_add(meta_memoria, "Tamaño total", string_from_format("%d bytes", config->tam_memoria));
-    metadata_add(meta_memoria, "Algoritmo reemplazo", config->algoritmo_reemplazo);
-    metadata_add(meta_memoria, "Retardo", string_from_format("%d ms", config->retardo_memoria));
-    logger_info(logger, "Memoria interna inicializada correctamente.", meta_memoria);
-    metadata_clear(meta_memoria);
+    log_debug(logger, "[CORE] Módulo inicializado OK. cfg=%s id=%s", archivo_config, id_worker);
 
     // === Conexión al Storage ===
     int storage_conn = connect_storage_server(logger, config);
     if (storage_conn < 0)
     {
-        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se pudo conectar al módulo Storage.");
+        log_error(logger, "[SOCKET] No se pudo conectar al módulo Storage.");
         abort();
     }
 
     // Worker -> Storage: Handshake
-    uint32_t worker_id = (uint32_t)atoi(id_worker); // convierte ID numérico
+    uint32_t worker_id = (uint32_t)atoi(id_worker);
     if (protocol_send_worker_handshake(storage_conn, worker_id) < 0)
     {
-        error_show("Error - Falló el envío de handshake al Storage.");
+        log_error(logger, "[SOCKET] Falló el envío del handshake al Storage. id=%s", id_worker);
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
 
-    // Storage -> Worker: Handshake OK
+    // Storage -> Worker: Handshake OK o Error
     uint32_t block_size = 0;
-    if (protocol_recv_storage_handshake_ok(storage_conn, &block_size) < 0)
-    {
-        error_show("Error - Handshake inválido desde Storage.");
+    int result = protocol_recv_storage_handshake_ok(storage_conn, &block_size);
+
+    if (result < 0) {
+        if (result == -2) {
+            log_error(logger, "[SOCKET] Handshake fallido: Storage envió ST_ERROR.");
+        } else {
+            log_error(logger, "[SOCKET] Error de conexión durante el Handshake con Storage.");
+        }
+
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
 
-    metadata_add(meta_socket, "block_size", string_from_format("%u bytes", block_size));
-    metadata_add(meta_socket, "id", string_from_format("%s", id_worker));
-    logger_info(logger, "Handshake exitosamente con 'storage'.", meta_socket);
-    metadata_clear(meta_socket);
+    log_info(logger, "[SOCKET] Handshake exitoso con Storage. id=%s block_size=%uB", id_worker, block_size);
+
+
+    // === Inicializar Memoria Interna ===
+    // IMPORTANTE: Se inicializa DESPUÉS del handshake para usar el block_size del Storage
+    t_algoritmo_reemplazo algoritmo = parse_algoritmo_reemplazo(config->algoritmo_reemplazo);
+
+    if (memoria_interna_init(config->tam_memoria, block_size, config->retardo_memoria, algoritmo) < 0)
+    {
+        log_error(logger, "[CORE] Error al inicializar la memoria interna.");
+        disconnect_storage_server(logger, storage_conn);
+        abort();
+    }
+
+    log_info(logger, "[CORE] Memoria interna inicializada. tam=%dB página=%uB alg=%s retardo=%dms",
+             config->tam_memoria, block_size, config->algoritmo_reemplazo, config->retardo_memoria);
 
     // === Conexión al Master ===
-    int master_conn = connect_master_server(logger, config, id_worker);
+    int worker_id_int = atoi(id_worker); // Convertir string a int
+    int master_conn = connect_master_server(logger, config, worker_id_int);
     if (master_conn < 0)
     {
-        error_show("\x1b[31m[[Abortar!]]\x1b[0m No se pudo conectar al módulo Master.");
+        log_error(logger, "[SOCKET] No se pudo conectar al módulo Master.");
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
@@ -126,23 +106,16 @@ int main(int argc, char *argv[])
 
         if (result == 0)
         {
-            // Log de la asignación
-            t_metadata *meta_asignacion = metadata_create(LOG_PROCESS);
-            metadata_add(meta_asignacion, "Origen", "Master");
-            metadata_add(meta_asignacion, "Tipo de mensaje", "Asignación de Query");
-            metadata_add(meta_asignacion, "Ruta recibida", received_path);
-            metadata_add(meta_asignacion, "PC", string_from_format("%u", pc));
-            logger_info(logger, "Nueva asignación recibida del Master.", meta_asignacion);
-            metadata_clear(meta_asignacion);
+            log_info(logger, "## Query %u: Se recibe la Query. El path de operaciones es: %s", pc, received_path);
 
-            // Ejecutar la tarea en Storage
-            ejecutar_tarea(received_path, (int *)&pc, storage_conn, logger, config);
+            // Ejecutar la tarea pasando Storage y Master
+            ejecutar_tarea(received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
 
             free(received_path);
         }
         else
         {
-            // Error o desconexión
+            log_warning(logger, "[PROCESS] Conexión con Master finalizada o error en recepción.");
             break;
         }
     }
@@ -150,14 +123,10 @@ int main(int argc, char *argv[])
     // === Desconexiones y cleanup ===
     disconnect_master_server(logger, master_conn);
     disconnect_storage_server(logger, storage_conn);
-    
-    // Limpiar memoria interna
+
     memoria_interna_destroy();
 
-    // Limpiar memoria interna
-    memoria_interna_destroy();
-
-    logger_info(logger, "Worker finalizado correctamente.", NULL);
+    log_info(logger, "[CORE] Worker finalizado correctamente.");
 
     return EXIT_SUCCESS;
 }

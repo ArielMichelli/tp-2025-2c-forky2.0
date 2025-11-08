@@ -25,6 +25,7 @@ COPY storage/ ./storage/
 RUN git clone --depth 1 https://github.com/sisoputnfrba/so-commons-library.git ./commons
 RUN cd commons && make install
 RUN cd utils && make
-RUN cd commons && make
-RUN cd commons && make
-RUN cd commons && make
+RUN cd master && make
+RUN cd query_control && make
+RUN cd worker && make
+RUN cd storage && make

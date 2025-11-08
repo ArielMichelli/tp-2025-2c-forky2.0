@@ -1,48 +1,246 @@
 #include "instructions.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
 
-void execute_read(const char *instruccion, t_log *logger)
+// =========================================================
+// 📘 READ — Instrucción para lectura de datos
+// =========================================================
+// Reglas de log aplicadas:
+// [NIVEL] [<INSTRUCCIÓN>] [<ORIGEN> → <DESTINO>] <Descripción> — <Resultado o estado>
+// =========================================================
+
+// Declaraciones de funciones auxiliares
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger);
+static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger);
+
+void execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd)
 {
+    // ========================
+    // 🧩 Parseo de instrucción
+    // ========================
     char copia[256];
     strncpy(copia, instruccion, sizeof(copia) - 1);
     copia[sizeof(copia) - 1] = '\0';
 
-    /* 1. split "READ file:tag dir_base tamaño" */
-    char *token = strtok(copia, " ");
-    if (!token || strcmp(token, "READ") != 0) return;
-
+    strtok(copia, " "); // Consumir "READ"
     char *file_tag = strtok(NULL, " ");
-    if (!file_tag) return;
-
-    char *dir_str = strtok(NULL, " ");
-    if (!dir_str) return;
-
+    char *dir_str  = strtok(NULL, " ");
     char *size_str = strtok(NULL, " ");
-    if (!size_str) return;
 
-    /* 2. split file:tag */
-    char *colon = strchr(file_tag, ':');
-    if (!colon) return;
-    *colon = '\0';
-    const char *file = file_tag;
-    const char *tag  = colon + 1;
+    if (!file_tag || !dir_str || !size_str) {
+        log_error(logger, "[READ] [WORKER] Error de sintaxis — Formato esperado: READ <File:Tag> <DirBase> <Size>");
+        return;
+    }
+
+    char *file = strtok(file_tag, ":");
+    char *tag  = strtok(NULL, ":");
+    if (!file || !tag) {
+        log_error(logger, "[READ] [WORKER] Error de sintaxis — Formato de File:Tag inválido");
+        return;
+    }
 
     uint32_t dir_base = (uint32_t)atoi(dir_str);
     uint32_t size     = (uint32_t)atoi(size_str);
 
-    /* 3. log */
-    t_metadata *meta = metadata_create(LOG_PROCESS);
-    metadata_add(meta, "file", file);
-    metadata_add(meta, "tag",  tag);
-    metadata_add(meta, "dir",  string_from_format("%u", dir_base));
-    metadata_add(meta, "size", string_from_format("%u", size));
-    // logger_info(logger, "[[READ]] No implementado.", meta);
-    // printf("La instrucción READ leerá de la Memoria Interna los bytes correspondientes a partir de la dirección base del File y Tag pasados por parámetro, "
-    //        "y deberá enviar dicha información al módulo Master. "
-    //        "En caso de que la Memoria Interna no cuente con todas las páginas necesarias para satisfacer la operación, "
-    //        "deberá solicitar el contenido faltante al módulo Storage.\n");
-    metadata_clear(meta);
+    log_info(logger, "[READ] [WORKER] Iniciando lectura — File=%s Tag=%s Dir=%u Size=%u", file, tag, dir_base, size);
 
-    /* TODO: protocol_send_read(file, tag, dir_base, size); */
+    // ========================
+    // 🧠 Lectura desde memoria
+    // ========================
+    void* buffer = malloc(size);
+    if (!buffer) {
+        log_error(logger, "[READ] [WORKER] Fallo al asignar memoria para buffer de lectura");
+        return;
+    }
+
+    char file_tag_completo[256];
+    snprintf(file_tag_completo, sizeof(file_tag_completo), "%s:%s", file, tag);
+
+    uint32_t bytes_leidos = 0;
+    uint32_t offset_actual = dir_base;
+    uint32_t bytes_restantes = size;
+
+    while (bytes_restantes > 0) {
+        uint32_t numero_pagina = offset_actual / memoria_worker->tamanio_pagina;
+        uint32_t offset_en_pagina = offset_actual % memoria_worker->tamanio_pagina;
+        uint32_t bytes_en_esta_pagina = memoria_worker->tamanio_pagina - offset_en_pagina;
+
+        if (bytes_en_esta_pagina > bytes_restantes)
+            bytes_en_esta_pagina = bytes_restantes;
+
+        int resultado_lectura = memoria_leer_pagina(
+            file_tag_completo,
+            numero_pagina,
+            offset_en_pagina,
+            (char*)buffer + bytes_leidos,
+            bytes_en_esta_pagina
+        );
+
+        if (resultado_lectura != 0) {
+            log_info(logger, "[READ] [WORKER → STORAGE] Página %u no disponible en memoria — Solicitando a Storage", numero_pagina);
+
+            if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger) != 0) {
+                log_error(logger, "[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage", numero_pagina);
+                free(buffer);
+                return;
+            }
+
+            resultado_lectura = memoria_leer_pagina(
+                file_tag_completo,
+                numero_pagina,
+                offset_en_pagina,
+                (char*)buffer + bytes_leidos,
+                bytes_en_esta_pagina
+            );
+
+            if (resultado_lectura != 0) {
+                log_error(logger, "[READ] [WORKER] Fallo al leer página %u incluso tras cargarla desde Storage", numero_pagina);
+                free(buffer);
+                return;
+            }
+        }
+
+        bytes_leidos += bytes_en_esta_pagina;
+        offset_actual += bytes_en_esta_pagina;
+        bytes_restantes -= bytes_en_esta_pagina;
+    }
+
+    // ========================
+    // 📤 Envío al Master
+    // ========================
+    uint32_t query_id = 1; // TODO: Obtener query_id real desde el contexto
+    
+    if (protocol_send_worker_read_result(master_fd, query_id, file_tag_completo, buffer, size) < 0) {
+        log_error(logger, "[READ] [WORKER → MASTER] Error al enviar resultado de lectura al Master");
+        free(buffer);
+        return;
+    }
+
+    log_info(logger, "[READ] [WORKER → MASTER] Resultado enviado correctamente — %u bytes", size);
+    log_info(logger, "[READ] [WORKER] Lectura completada — File:Tag=%s Dir=%u Size=%u", file_tag_completo, dir_base, size);
+    log_debug(logger, "[READ] [WORKER] Datos leídos: %.50s%s", (char*)buffer, size > 50 ? "..." : "");
+
+    free(buffer);
+}
+
+// =========================================================
+// 📦 Solicitar página a STORAGE
+// =========================================================
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger)
+{
+    uint32_t offset = numero_pagina * memoria_worker->tamanio_pagina;
+    uint32_t size   = memoria_worker->tamanio_pagina;
+
+    log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u (offset=%u, size=%u)", numero_pagina, offset, size);
+
+    uint8_t op = OP_STORAGE_READ;
+    uint32_t name_len = strlen(file_tag);
+    uint32_t name_len_net = htonl(name_len);
+    uint32_t offset_net   = htonl(offset);
+    uint32_t size_net     = htonl(size);
+
+    if (send(storage_fd, &op, 1, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, &name_len_net, 4, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, file_tag, name_len, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, &offset_net, 4, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, &size_net, 4, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Fallo al enviar solicitud de lectura");
+        return -1;
+    }
+
+    uint8_t response;
+    if (recv(storage_fd, &response, 1, MSG_WAITALL) != 1) {
+        log_error(logger, "[READ] [STORAGE → WORKER] Error al recibir código de respuesta");
+        return -1;
+    }
+
+    if (response != ST_OK) {
+        log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer la página");
+        return -1;
+    }
+
+    uint32_t data_size_net;
+    if (recv(storage_fd, &data_size_net, 4, MSG_WAITALL) != 4) {
+        log_error(logger, "[READ] [STORAGE → WORKER] Error al recibir tamaño de datos");
+        return -1;
+    }
+
+    uint32_t data_size = ntohl(data_size_net);
+    if (data_size != size)
+        log_warning(logger, "[READ] [STORAGE → WORKER] Tamaño recibido=%u diferente al esperado=%u", data_size, size);
+
+    void* page_data = malloc(data_size);
+    if (!page_data) {
+        log_error(logger, "[READ] [WORKER] Fallo al asignar memoria para página recibida");
+        return -1;
+    }
+
+    if (recv(storage_fd, page_data, data_size, MSG_WAITALL) != (ssize_t)data_size) {
+        log_error(logger, "[READ] [STORAGE → WORKER] Error al recibir datos de página");
+        free(page_data);
+        return -1;
+    }
+
+    int resultado_carga = cargar_pagina_en_memoria(file_tag, numero_pagina, page_data, data_size, logger);
+    free(page_data);
+
+    if (resultado_carga != 0) {
+        log_error(logger, "[READ] [WORKER] Fallo al cargar página %u en memoria", numero_pagina);
+        return -1;
+    }
+
+    log_info(logger, "[READ] [STORAGE → WORKER] Página %u cargada correctamente en memoria", numero_pagina);
+    return 0;
+}
+
+// =========================================================
+// 💾 Cargar página en memoria
+// =========================================================
+static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger)
+{
+    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
+
+    if (!tabla) {
+        uint32_t total_paginas = numero_pagina + 1;
+        tabla = memoria_crear_tabla_paginas(file_tag, total_paginas);
+        if (!tabla) {
+            log_error(logger, "[READ] [WORKER] Error creando tabla de páginas para %s", file_tag);
+            return -1;
+        }
+    }
+
+    t_pagina* pagina = NULL;
+    for (int i = 0; i < list_size(tabla->paginas); i++) {
+        t_pagina* p = list_get(tabla->paginas, i);
+        if (p->numero_pagina == numero_pagina) {
+            pagina = p;
+            break;
+        }
+    }
+
+    if (!pagina) {
+        pagina = memoria_crear_pagina(numero_pagina, file_tag);
+        if (!pagina) {
+            log_error(logger, "[READ] [WORKER] Error creando página %u", numero_pagina);
+            return -1;
+        }
+        list_add(tabla->paginas, pagina);
+    }
+
+    if (memoria_cargar_pagina(pagina) != 0) {
+        log_error(logger, "[READ] [WORKER] Error asignando marco físico a página %u", numero_pagina);
+        return -1;
+    }
+
+    void* marco_direccion = (char*)memoria_worker->memoria_base + (pagina->marco * memoria_worker->tamanio_pagina);
+    memcpy(marco_direccion, data, size);
+
+    if (size < memoria_worker->tamanio_pagina)
+        memset((char*)marco_direccion + size, 0, memoria_worker->tamanio_pagina - size);
+
+    log_info(logger, "[READ] [WORKER] Página %u cargada en marco físico %u", numero_pagina, pagina->marco);
+    return 0;
 }

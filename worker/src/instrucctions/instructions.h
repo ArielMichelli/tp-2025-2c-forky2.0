@@ -5,6 +5,7 @@
 #include <utils/sockets.h>
 #include <utils/protocol.h>
 #include "../main.h"
+#include "../../../storage/src/handlers/handlers.h"
 
 typedef enum {
     INST_CREATE,
@@ -19,15 +20,18 @@ typedef enum {
     INST_UNK
 } t_inst_tipo;
 
-void ejecutar_tarea(char *path, int *pc, int storage_fd, t_log *logger, t_config_worker *config);
+void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *logger, t_config_worker *config, char* id_worker);
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
-static t_inst_tipo identificar_instruccion(const char *linea);
 void execute_create(const char *instruccion, t_log *logger, int storage_fd);
 void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
 void execute_write(const char *instruccion, t_log *logger);
-void execute_read(const char *instruccion, t_log *logger);
-// void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
-// void execute_commit(const char *instruccion, t_log *logger, int storage_fd);
+void execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd);
+void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
+void execute_commit(const char *instruccion, t_log *logger, int storage_fd);
 void execute_tag(const char *instruccion, t_log *logger, int storage_fd);
 void execute_delete(const char *instruccion, t_log *logger, int storage_fd);
+
+// Funciones auxiliares
+void handle_create_file_tag(const char* origen, const char* destino);
+
 #endif /* INSTRUCCTION_H */

@@ -1,11 +1,13 @@
 
 #include "./connections.h"
+#include <utils/protocol.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <errno.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <time.h>
 
 pthread_mutex_t clientes_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -60,8 +62,10 @@ void* check_connections_thread(void* arg) {
     t_list* clientes = args->clientes;
     int* worker_count = args->worker_count;
     pthread_mutex_t* worker_count_mutex = args->worker_count_mutex;
-    t_list* workers_idle = args->workers_idle;
-    pthread_mutex_t* workers_idle_mutex = args->workers_idle_mutex;
+    t_list* workers_list = args->workers_list;
+    pthread_mutex_t* workers_list_mutex = args->workers_list_mutex;
+    t_list* query_sessions = args->query_sessions;
+    pthread_mutex_t* query_sessions_mutex = args->query_sessions_mutex;
 
     while (true) {
         usleep(500000); // 0.5s
@@ -70,34 +74,76 @@ void* check_connections_thread(void* arg) {
         for (int i = 0; i < list_size(clientes); i++) {
             t_client_connection* cliente = list_get(clientes, i);
             if (!is_connection_active(logger, cliente->socket_conn)) {
-                // Si era un Worker, decrementar el contador y remover de workers_idle
+                // Si era un Worker, decrementar el contador y remover de workers_list
                 if (cliente->type == CLIENT_TYPE_WORKER && worker_count && worker_count_mutex) {
+                    // Buscar si este Worker tenía una query activa
+                    t_query_session* affected_query = NULL;
+                    if (query_sessions && query_sessions_mutex) {
+                        pthread_mutex_lock(query_sessions_mutex);
+                        for (int j = 0; j < list_size(query_sessions); j++) {
+                            t_query_session* sess = list_get(query_sessions, j);
+                            if (sess && sess->worker_socket == cliente->socket_conn && sess->is_active) {
+                                affected_query = sess;
+                                break;
+                            }
+                        }
+                        pthread_mutex_unlock(query_sessions_mutex);
+                    }
+                    
                     pthread_mutex_lock(worker_count_mutex);
                     if (*worker_count > 0) {
                         (*worker_count)--;
                     }
+                    int current_worker_count = *worker_count;
                     pthread_mutex_unlock(worker_count_mutex);
                     
-                    // Remover de workers_idle
-                    if (workers_idle && workers_idle_mutex) {
-                        pthread_mutex_lock(workers_idle_mutex);
-                        for (int j = 0; j < list_size(workers_idle); j++) {
-                            t_worker_info* winfo = list_get(workers_idle, j);
+                    // Remover de workers_list
+                    if (workers_list && workers_list_mutex) {
+                        pthread_mutex_lock(workers_list_mutex);
+                        for (int j = 0; j < list_size(workers_list); j++) {
+                            t_worker_info* winfo = list_get(workers_list, j);
                             if (winfo && winfo->socket_conn == cliente->socket_conn) {
-                                list_remove(workers_idle, j);
-                                free(winfo);
+                                list_remove(workers_list, j);
+                                free_worker_info(winfo);
                                 break;
                             }
                         }
-                        pthread_mutex_unlock(workers_idle_mutex);
+                        pthread_mutex_unlock(workers_list_mutex);
                     }
                     
                     // Log de desconexión de Worker
                     t_metadata* m = metadata_create(LOG_CORE);
                     metadata_add(m, "WorkerID", string_from_format("%u", cliente->worker_id));
-                    metadata_add(m, "Cantidad", string_from_format("%d", *worker_count));
+                    if (affected_query) {
+                        metadata_add(m, "QueryID", string_from_format("%u", affected_query->query_id));
+                    }
+                    metadata_add(m, "Cantidad", string_from_format("%d", current_worker_count));
                     logger_info(logger, "## Se desconecta el Worker", m);
                     metadata_clear(m);
+                    
+                    // Si había una query activa, notificar error al QueryControl
+                    if (affected_query) {
+                        char* error_msg = string_from_format("ERROR: Worker %u se desconectó durante la ejecución de la query", cliente->worker_id);
+                        if (protocol_send_query_result(affected_query->querycontrol_socket, 
+                                                      affected_query->query_id, 
+                                                      error_msg) < 0) {
+                            t_metadata* m_err = metadata_create(LOG_CORE);
+                            metadata_add(m_err, "QueryID", string_from_format("%u", affected_query->query_id));
+                            logger_error(logger, "Fallo al enviar error de desconexión al QueryControl", m_err);
+                            metadata_clear(m_err);
+                        }
+                        free(error_msg);
+                        
+                        // Marcar query como inactiva y volver a READY
+                        // El PC queda preservado (0 si nunca ejecutó, o último PC conocido)
+                        if (query_sessions && query_sessions_mutex) {
+                            pthread_mutex_lock(query_sessions_mutex);
+                            affected_query->is_active = false;
+                            affected_query->worker_socket = -1;
+                            affected_query->ready_since = time(NULL); // Actualizar timestamp para aging
+                            pthread_mutex_unlock(query_sessions_mutex);
+                        }
+                    }
                 }
                 
                 close(cliente->socket_conn);
@@ -113,14 +159,16 @@ void* check_connections_thread(void* arg) {
     return NULL;
 }
 
-void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_idle, pthread_mutex_t* workers_idle_mutex) {
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_list, pthread_mutex_t* workers_list_mutex, t_list* query_sessions, pthread_mutex_t* query_sessions_mutex) {
     check_conn_args_t* args = malloc(sizeof(check_conn_args_t));
     args->logger = logger;
     args->clientes = clientes;
     args->worker_count = worker_count;
     args->worker_count_mutex = worker_count_mutex;
-    args->workers_idle = workers_idle;
-    args->workers_idle_mutex = workers_idle_mutex;
+    args->workers_list = workers_list;
+    args->workers_list_mutex = workers_list_mutex;
+    args->query_sessions = query_sessions;
+    args->query_sessions_mutex = query_sessions_mutex;
 
     pthread_t thread;
     pthread_create(&thread, NULL, check_connections_thread, args);

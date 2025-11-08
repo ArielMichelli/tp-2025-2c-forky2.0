@@ -1,53 +1,67 @@
 #include "instructions.h"
+#include <string.h>
+#include <stdio.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <errno.h>
 
 void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 {
+    // Parseo de instrucción
     char copia[256];
     strncpy(copia, instruccion, sizeof(copia) - 1);
     copia[sizeof(copia) - 1] = '\0';
 
-    /* ---------- primer token ---------- */
-    char *token = strtok(copia, " ");
-    if (!token || strcmp(token, "TAG") != 0) return;
+    strtok(copia, " "); // Consumir "TAG"
+    char *origen_full  = strtok(NULL, " ");
+    char *destino_full = strtok(NULL, " ");
 
-    /* ---------- origen ---------- */
-    char *origen = strtok(NULL, " ");
-    if (!origen) return;
+    if (!origen_full || !destino_full) {
+        log_error(logger, "[TAG] [WORKER] Error de sintaxis — Formato esperado: TAG <Archivo:Tag> <Archivo:Tag>");
+        return;
+    }
 
-    char *colon_o = strchr(origen, ':');
-    if (!colon_o) return;
-    *colon_o = '\0';
-    const char *file_orig = origen;
-    const char *tag_orig  = colon_o + 1;
+    char origen_copy[256], destino_copy[256];
+    strncpy(origen_copy, origen_full, sizeof(origen_copy) - 1);
+    strncpy(destino_copy, destino_full, sizeof(destino_copy) - 1);
+    origen_copy[sizeof(origen_copy) - 1] = '\0';
+    destino_copy[sizeof(destino_copy) - 1] = '\0';
 
-    /* ---------- destino ---------- */
-    char *destino = strtok(NULL, " ");
-    if (!destino) return;
+    char *file_orig = strtok(origen_copy, ":");
+    char *tag_orig  = strtok(NULL, ":");
+    char *file_dst  = strtok(destino_copy, ":");
+    char *tag_dst   = strtok(NULL, ":");
 
-    char *colon_d = strchr(destino, ':');
-    if (!colon_d) return;
-    *colon_d = '\0';
-    const char *file_dst = destino;
-    const char *tag_dst  = colon_d + 1;
+    if (!file_orig || !tag_orig || !file_dst || !tag_dst) {
+        log_error(logger, "[TAG] [WORKER] Error de sintaxis — Parámetros inválidos (faltan ':' en alguno)");
+        return;
+    }
 
-    /* ---------- log ---------- */
-    t_metadata *meta = metadata_create(LOG_PROCESS);
-    logger_info(logger, "Ejecutando instrucción...", meta);
+    log_info(logger, "[TAG] [WORKER] Iniciando operación — %s:%s → %s:%s", file_orig, tag_orig, file_dst, tag_dst);
 
-    /* ---------- envío al Storage ---------- */
-    metadata_clear(meta);
-    if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig,
-                                           file_dst, tag_dst) < 0) {
-        logger_error(logger, "[[TAG]] Fallo al enviar a Storage", meta);
+    // Envío de solicitud al Storage
+    log_info(logger, "[TAG] [WORKER → STORAGE] Solicitando replicación del tag '%s' desde '%s' hacia '%s:%s'",
+             tag_orig, file_orig, file_dst, tag_dst);
+
+    if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig, file_dst, tag_dst) < 0) {
+        log_error(logger, "[TAG] [WORKER → STORAGE] Error al enviar solicitud (errno=%d)", errno);
+        return;
+    }
+
+    log_info(logger, "[TAG] [WORKER → STORAGE] Solicitud enviada correctamente. Esperando respuesta...");
+
+    // Recepción de respuesta
+    int response_code = protocol_recv_storage_response(storage_fd);
+
+    if (response_code < 0) {
+        log_error(logger, "[TAG] [STORAGE → WORKER] Error al recibir respuesta (errno=%d)", errno);
+        return;
+    }
+
+    if (response_code == ST_OK) {
+        log_info(logger, "[TAG] [STORAGE → WORKER] Operación exitosa — Tag '%s' replicado en '%s'", tag_dst, file_dst);
     } else {
-        /* ---------- esperar respuesta (1 byte: ST_OK / ST_ERROR) ---------- */
-        uint8_t resp;
-        if (recv(storage_fd, &resp, 1, 0) <= 0) {
-            logger_error(logger, "[[TAG]] Sin respuesta de Storage", meta);
-        } else if (resp == ST_OK) {
-            logger_info(logger, "[[TAG]] Storage confirmó creación", meta);
-        } else {
-            logger_error(logger, "[[TAG]] Storage rechazó creación", meta);
-        }
+        log_error(logger, "[TAG] [STORAGE → WORKER] Error al replicar tag '%s' en '%s' — Código de respuesta: %d",
+                  tag_dst, file_dst, response_code);
     }
 }

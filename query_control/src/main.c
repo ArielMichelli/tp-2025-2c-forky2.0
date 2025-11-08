@@ -70,12 +70,46 @@ int main(int argc, char *argv[])
     }
 
     /*
+    ========================================
+    📄 LECTURA LÍNEA POR LÍNEA DEL ARCHIVO
+    ========================================
+    */
+    // Es mucho mas estetico pero bueno no lo pide la consigna
+    // log_info(logger, "=== CONTENIDO DEL ARCHIVO DE QUERY ===");
+    // log_info(logger, "Archivo: %s", archivo_query);
+    // log_info(logger, "======================================");
+    
+    // // Dividir el contenido en líneas
+    // char **lines = string_split(query_content, "\n");
+    // int line_count = 0;
+    
+    // // Contar y mostrar cada línea
+    // for (int i = 0; lines[i] != NULL; i++) {
+    //     // Limpiar espacios en blanco al inicio y final
+    //     string_trim(&lines[i]);
+        
+    //     // Solo mostrar líneas no vacías
+    //     if (strlen(lines[i]) > 0) {
+    //         line_count++;
+    //         log_debug(logger, "Línea %d: %s", line_count, lines[i]);
+    //     }
+    // }
+    
+    // log_info(logger, "======================================");
+    // log_info(logger, "Total de instrucciones: %d", line_count);
+    // log_info(logger, "======================================");
+    
+    // // Liberar el array de líneas
+    // for (int i = 0; lines[i] != NULL; i++) {
+    //     free(lines[i]);
+    // }
+    // free(lines);
+
+    /*
     Limpiamos las instrucciones para que este sea enviado al master de forma estandar
     */
     char content_clean[4096];
     parse_query_content(content_clean, sizeof(content_clean), query_content);
-
-    log_debug(logger,"## Lectura realizada: File <%s:%s>, contenido: <%s>", archivo_query, "Tag", content_clean);
 
     /*
     Enviamos la información del query al master por medio del protocolo estandar
@@ -87,7 +121,7 @@ int main(int argc, char *argv[])
         log_destroy(logger);
         return EXIT_FAILURE;
     }
-    log_debug(logger, "## Solicitud de ejecución de Query: %s, prioridad: %d", archivo_query, prioridad);
+    log_info(logger, "## Solicitud de ejecución de Query: %s, prioridad: %d", archivo_query, prioridad);
 
     /*
     Si se reció la información del master confirmamos el envio de la instrucción
@@ -106,8 +140,8 @@ int main(int argc, char *argv[])
 
     char *motivo_final = NULL;
     listen_to_master(logger, master_conn, &motivo_final);
-    log_info(logger, "## Query Finalizada - Motivo: %s",
-             motivo_final ? motivo_final : "Comunicación finalizada sin motivo específico.");
+    log_info(logger, "## Query Finalizada - %s",
+             motivo_final ? motivo_final : "Comunicación finalizada sin motivo específico");
 
     if (motivo_final != NULL)
     {

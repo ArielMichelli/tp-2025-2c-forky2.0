@@ -42,7 +42,7 @@ typedef struct {
 typedef struct {
     char* file_tag;              // Identificador "archivo:tag"
     t_list* paginas;             // Lista de t_pagina
-    uint32_t tamanio_pagina;     // Tamaño de página (obtenido del Storage NO POR AHORA)
+    uint32_t tamanio_pagina;     // Tamaño de página (obtenido del Storage durante handshake)
     uint32_t total_paginas;      // Total de páginas de este File:Tag
 } t_tabla_paginas;
 
@@ -74,6 +74,7 @@ typedef struct {
 
 // Variable global de memoria interna
 extern t_memoria_interna* memoria_worker;
+extern uint32_t current_query_id;
 
 // ========================================
 // ESTRUCTURA PRINCIPAL WORKER

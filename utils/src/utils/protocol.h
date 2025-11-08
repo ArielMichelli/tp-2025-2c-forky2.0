@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <errno.h>
+#define OP_CREATE_FILE_TAG_20
 
 /* ------------------------------------------------------------------ */
 /*  Handshake básico (Worker ↔ Storage)                               */
@@ -43,7 +44,8 @@ enum {
 enum {
     OP_QUERY_SUBMIT          = 0x10,
     OP_QUERY_CONFIRM         = 0x11,
-    OP_QUERY_RESULT          = 0x12
+    OP_QUERY_RESULT          = 0x12,
+    OP_QUERY_READ_MESSAGE    = 0x13
 };
 
 /* ------------------------------------------------------------------ */
@@ -54,7 +56,10 @@ enum {
     OP_MASTER_WORKER_REGISTER_ACK = 0x21,
     OP_MASTER_QUERY_ASSIGN        = 0x22,
     OP_MASTER_QUERY_COMPLETE      = 0x23,
-    OP_MASTER_SEND_PATH           = 0x24
+    OP_MASTER_SEND_PATH           = 0x24,
+    OP_MASTER_EVICT               = 0x14,   /* Master solicita desalojo */
+    OP_WORKER_EVICT_ACK           = 0x15,   /* Worker confirma desalojo */
+    OP_WORKER_READ_RESULT         = 0x16    /* Worker envía resultado de READ al Master */
 };
 
 /* ------------------------------------------------------------------ */
@@ -83,6 +88,8 @@ int protocol_recv_query_submit(int fd, char **out_query_path, uint32_t *out_prio
 int protocol_send_query_confirm(int fd, uint32_t query_id);
 int protocol_send_query_result(int fd, uint32_t query_id, const char *result);
 int protocol_recv_query_result(int fd, uint32_t *out_query_id, char **out_result);
+int protocol_send_query_read_message(int fd, uint32_t query_id, const char *read_data);
+int protocol_recv_query_read_message(int fd, uint32_t *out_query_id, char **out_read_data);
 
 /* ------------------------------------------------------------------ */
 /*  Master - Worker                                                   */
@@ -96,6 +103,14 @@ int protocol_send_worker_register_master(int fd, uint32_t worker_id);
 
 int protocol_send_master_path(int fd, const char *path, uint32_t pc);
 int protocol_recv_master_path(int fd, char **out_path, uint32_t *out_pc);
+
+int protocol_send_master_evict(int fd, uint32_t query_id);
+int protocol_recv_master_evict(int fd, uint32_t *out_query_id);
+int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc);
+int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc);
+
+int protocol_send_worker_read_result(int fd, uint32_t query_id, const char *file_tag, const void *data, uint32_t size);
+int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_file_tag, char **out_data, uint32_t *out_size);
 
 int protocol_send_worker_commit(int fd, const char *file, const char *tag);
 int protocol_recv_worker_commit(int fd, char **out_file, char **out_tag);

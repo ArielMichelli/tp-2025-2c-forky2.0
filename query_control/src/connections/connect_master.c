@@ -27,7 +27,7 @@ int connect_master_server(t_log *logger, t_config_query_control *config)
         return -1;
     }
 
-    log_debug(logger, "## Conexión al Master exitosa. IP: <%s>, Puerto: <%d>", config->ip_master, config->puerto_master);
+    log_info(logger, "## Conexión al Master exitosa. IP: %s, Puerto: %d", config->ip_master, config->puerto_master);
     return server;
 }
 
@@ -56,19 +56,19 @@ void process_result(t_log* logger, int socket_fd, uint8_t op_code, char** out_fi
     switch (op_code) {
         case OP_QUERY_RESULT:
             if (protocol_recv_query_result(socket_fd, &query_id, &contenido) > 0) {
-
-                if (strlen(file_tag) > 0) {
-
-                    log_info(logger, "## Lectura realizada: File %s, contenido: %s", file_tag, contenido);
-                } else {
-
-                    log_info(logger, "## Mensaje del Master: (Query ID: %d) -> %s", query_id, contenido);
+                // El contenido puede incluir el file:tag al inicio si es un resultado de READ
+                // Formato esperado: "FILE:TAG|CONTENIDO" o solo mensaje de finalización
+                
+                log_info(logger, "## Lectura realizada: File %s, contenido: %s", 
+                         "RESULTADO", contenido);
+                
+                // Si es un mensaje de finalización, guardarlo como motivo
+                if (strstr(contenido, "Finalizada") || strstr(contenido, "Error") || 
+                    strstr(contenido, "Completada")) {
                     *out_final_reason = strdup(contenido);
                 }
 
-                free(file_tag);
                 free(contenido);
-
             } else {
                 log_error(logger, "Error al procesar OP_QUERY_RESULT.");
             }
