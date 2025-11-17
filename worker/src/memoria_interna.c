@@ -5,6 +5,8 @@
 #include <commons/collections/list.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
 
 // ========================================
 // VARIABLES GLOBALES DE MEMORIA
@@ -39,7 +41,7 @@ static t_pagina* _buscar_pagina(const char* file_tag, uint32_t numero_pagina) {
 // IMPLEMENTACIÓN DE FUNCIONES PÚBLICAS
 // ========================================
 
-int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint32_t retardo_memoria, t_algoritmo_reemplazo algoritmo) {
+int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint32_t retardo_memoria, t_algoritmo_reemplazo algoritmo, int storage_fd, t_log* log) {
     // Crear estructura principal
     memoria_worker = malloc(sizeof(t_memoria_interna));
     if (!memoria_worker) return -1;
@@ -52,13 +54,15 @@ int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint
         return -1;
     }
     
-    // Inicializar campos básicos
+    // Inicializar campos básicos desde el archivo config
     memoria_worker->tamanio_total = tamanio_memoria;
     memoria_worker->tamanio_pagina = tamanio_pagina;
     memoria_worker->total_marcos = tamanio_memoria / tamanio_pagina;
     memoria_worker->retardo_memoria = retardo_memoria;
     memoria_worker->algoritmo_reemplazo = algoritmo;
     memoria_worker->clock_pointer = 0;
+    memoria_worker->storage_fd = storage_fd;
+    memoria_worker->logger = log;
     
     // Crear arrays de control
     memoria_worker->marcos_ocupados = calloc(memoria_worker->total_marcos, sizeof(bool));
@@ -371,9 +375,55 @@ int memoria_cargar_pagina(t_pagina* pagina) {
                  current_query_id, file, tag, pagina->numero_pagina, marco);
     }
     
-    // TODO: Cargar desde Storage
+    // Cargar datos desde Storage
     void* direccion = (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
-    memset(direccion, 0, memoria_worker->tamanio_pagina);
+    
+    if (memoria_worker->storage_fd > 0) {
+        // Solicitar página al Storage
+        uint32_t offset = pagina->numero_pagina * memoria_worker->tamanio_pagina;
+        uint32_t size = memoria_worker->tamanio_pagina;
+        
+        uint8_t op = OP_STORAGE_READ;
+        uint32_t name_len = strlen(pagina->file_tag);
+        uint32_t name_len_net = htonl(name_len);
+        uint32_t offset_net = htonl(offset);
+        uint32_t size_net = htonl(size);
+        
+        if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, pagina->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0) {
+            
+            uint8_t response;
+            if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1 && response == ST_OK) {
+                uint32_t data_size_net;
+                if (recv(memoria_worker->storage_fd, &data_size_net, 4, MSG_WAITALL) == 4) {
+                    uint32_t data_size = ntohl(data_size_net);
+                    if (recv(memoria_worker->storage_fd, direccion, data_size, MSG_WAITALL) == (ssize_t)data_size) {
+                        // Éxito: datos cargados desde Storage
+                        if (data_size < memoria_worker->tamanio_pagina) {
+                            memset((char*)direccion + data_size, 0, memoria_worker->tamanio_pagina - data_size);
+                        }
+                    } else {
+                        // Error al recibir datos, inicializar con ceros
+                        memset(direccion, 0, memoria_worker->tamanio_pagina);
+                    }
+                } else {
+                    memset(direccion, 0, memoria_worker->tamanio_pagina);
+                }
+            } else {
+                // Storage reportó error, inicializar con ceros
+                memset(direccion, 0, memoria_worker->tamanio_pagina);
+            }
+        } else {
+            // Error de comunicación, inicializar con ceros
+            memset(direccion, 0, memoria_worker->tamanio_pagina);
+        }
+    } else {
+        // No hay conexión a Storage, inicializar con ceros
+        memset(direccion, 0, memoria_worker->tamanio_pagina);
+    }
     
     return 0;
 }
@@ -409,8 +459,6 @@ int memoria_descargar_pagina(t_pagina* pagina) {
 // ========================================
 // ALGORITMOS DE REEMPLAZO DE PÁGINAS
 // ========================================
-
-// Por ahora solo LRU y CLOCK-M
 
 t_pagina* memoria_seleccionar_victima_lru(void) {
     if (!memoria_worker) return NULL;
@@ -485,9 +533,44 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     
     uint32_t marco_victima = victima->marco;
     
-    // TODO: Si modificada, escribir a Storage
-    if (victima->modificada) {
+    // Si la página víctima está modificada, escribirla a Storage
+    if (victima->modificada && memoria_worker->storage_fd > 0) {
         _simular_retardo_memoria();
+        
+        // Obtener datos de la página víctima
+        void* datos_victima = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
+        uint32_t offset = victima->numero_pagina * memoria_worker->tamanio_pagina;
+        uint32_t size = memoria_worker->tamanio_pagina;
+        
+        uint8_t op = OP_STORAGE_WRITE;
+        uint32_t name_len = strlen(victima->file_tag);
+        uint32_t name_len_net = htonl(name_len);
+        uint32_t offset_net = htonl(offset);
+        uint32_t size_net = htonl(size);
+        
+        // Enviar solicitud de escritura a Storage
+        if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, victima->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, datos_victima, size, MSG_NOSIGNAL) > 0) {
+            
+            // Esperar confirmación del Storage
+            uint8_t response;
+            if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1) {
+                if (response == ST_OK) {
+                    log_debug(memoria_worker->logger, "Query %u: Página víctima %s/%u escrita exitosamente a Storage", 
+                              current_query_id, victima->file_tag, victima->numero_pagina);
+                } else {
+                    log_warning(memoria_worker->logger, "Query %u: Storage reportó error al escribir página %s/%u", 
+                                current_query_id, victima->file_tag, victima->numero_pagina);
+                }
+            }
+        } else {
+            log_warning(memoria_worker->logger, "Query %u: Error al enviar página modificada %s/%u a Storage", 
+                        current_query_id, victima->file_tag, victima->numero_pagina);
+        }
     }
     
     victima->presente = false;
@@ -505,26 +588,69 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     nueva_pagina->presente = true;
     nueva_pagina->ultimo_acceso = time(NULL);
     
-    // TODO: Cargar desde Storage
+    // Cargar nueva página desde Storage
     void* direccion = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
-    memset(direccion, 0, memoria_worker->tamanio_pagina);
+    
+    if (memoria_worker->storage_fd > 0) {
+        // Solicitar nueva página al Storage
+        uint32_t offset = nueva_pagina->numero_pagina * memoria_worker->tamanio_pagina;
+        uint32_t size = memoria_worker->tamanio_pagina;
+        
+        uint8_t op = OP_STORAGE_READ;
+        uint32_t name_len = strlen(nueva_pagina->file_tag);
+        uint32_t name_len_net = htonl(name_len);
+        uint32_t offset_net = htonl(offset);
+        uint32_t size_net = htonl(size);
+        
+        if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, nueva_pagina->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0) {
+            
+            uint8_t response;
+            if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1 && response == ST_OK) {
+                uint32_t data_size_net;
+                if (recv(memoria_worker->storage_fd, &data_size_net, 4, MSG_WAITALL) == 4) {
+                    uint32_t data_size = ntohl(data_size_net);
+                    if (recv(memoria_worker->storage_fd, direccion, data_size, MSG_WAITALL) == (ssize_t)data_size) {
+                        // Éxito: nueva página cargada
+                        if (data_size < memoria_worker->tamanio_pagina) {
+                            memset((char*)direccion + data_size, 0, memoria_worker->tamanio_pagina - data_size);
+                        }
+                    } else {
+                        memset(direccion, 0, memoria_worker->tamanio_pagina);
+                    }
+                } else {
+                    memset(direccion, 0, memoria_worker->tamanio_pagina);
+                }
+            } else {
+                memset(direccion, 0, memoria_worker->tamanio_pagina);
+            }
+        } else {
+            memset(direccion, 0, memoria_worker->tamanio_pagina);
+        }
+    } else {
+        memset(direccion, 0, memoria_worker->tamanio_pagina);
+    }
     
     return 0;
 }
 
-t_list* memoria_get_paginas_sucias(const char* file_tag) {
-    t_list* paginas_sucias = list_create();
+//  Paginas que fueron modificadas y hay que escribirlas en el storage
+t_list* memoria_get_paginas_modificadas(const char* file_tag) {
+    t_list* paginas_modificadas = list_create();
     t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
-    if (!tabla) return paginas_sucias;
+    if (!tabla) return paginas_modificadas;
 
     for (int i = 0; i < list_size(tabla->paginas); i++) {
         t_pagina* pagina = list_get(tabla->paginas, i);
         if (pagina->modificada) {
-            list_add(paginas_sucias, pagina);
+            list_add(paginas_modificadas, pagina);
         }
     }
 
-    return paginas_sucias;
+    return paginas_modificadas;
 }
 
 void* memoria_get_datos_pagina(int marco) {
@@ -532,88 +658,4 @@ void* memoria_get_datos_pagina(int marco) {
         return NULL;
 
     return (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
-}
-
-
-
-
-// ========================================
-// FUNCIONES DE DEBUGGING Y VERIFICACIÓN
-// ========================================
-
-// Muestra el estado completo de la memoria interna por consola
-void memoria_interna_dump(void) {
-    if (!memoria_worker) {
-        printf("❌ Memoria interna no inicializada\n");
-        return;
-    }
-    
-    printf("\n🧠 ===== ESTADO DE LA MEMORIA INTERNA =====\n");
-    printf("📊 Configuración:\n");
-    printf("   • Tamaño total: %u bytes\n", memoria_worker->tamanio_total);
-    printf("   • Tamaño página: %u bytes\n", memoria_worker->tamanio_pagina);
-    printf("   • Total marcos: %u\n", memoria_worker->total_marcos);
-    printf("   • Retardo memoria: %u ms\n", memoria_worker->retardo_memoria);
-    printf("   • Algoritmo: %s\n", memoria_worker->algoritmo_reemplazo == ALGORITMO_LRU ? "LRU" : "CLOCK-M");
-    
-    printf("\n📋 Tablas de páginas por File:Tag:\n");
-    if (list_size(memoria_worker->tablas_paginas) == 0) {
-        printf("   (No hay tablas de páginas)\n");
-    } else {
-        for (int i = 0; i < list_size(memoria_worker->tablas_paginas); i++) {
-            t_tabla_paginas* tabla = list_get(memoria_worker->tablas_paginas, i);
-            printf("   🗂️  File:Tag: %s\n", tabla->file_tag);
-            printf("      • Páginas en memoria: %d\n", list_size(tabla->paginas));
-            printf("      • Total páginas posibles: %u\n", tabla->total_paginas);
-            
-            // Mostrar páginas presentes
-            int paginas_presentes = 0;
-            for (int j = 0; j < list_size(tabla->paginas); j++) {
-                t_pagina* pagina = list_get(tabla->paginas, j);
-                if (pagina->presente) {
-                    paginas_presentes++;
-                    printf("        📄 Página %u → Marco %u %s%s\n", 
-                           pagina->numero_pagina, 
-                           pagina->marco,
-                           pagina->modificada ? "[M]" : "",
-                           pagina->referenciada ? "[R]" : "");
-                }
-            }
-            printf("      • Páginas presentes en memoria: %d\n", paginas_presentes);
-        }
-    }
-    
-    printf("\n💾 Estado de marcos físicos:\n");
-    uint32_t marcos_libres = memoria_marcos_libres();
-    printf("   • Marcos libres: %u / %u\n", marcos_libres, memoria_worker->total_marcos);
-    printf("   • Marcos ocupados: %u\n", memoria_worker->total_marcos - marcos_libres);
-    
-    printf("==========================================\n\n");
-}
-
-void memoria_dump_tabla_paginas(const char* file_tag) {
-    if (!memoria_worker || !file_tag) return;
-    
-    t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
-    if (!tabla) {
-        printf("❌ No existe tabla de páginas para '%s'\n", file_tag);
-        return;
-    }
-    
-    printf("\n📋 TABLA DE PÁGINAS: %s\n", file_tag);
-    printf("════════════════════════════════════════\n");
-    printf("Total páginas: %u | Páginas en memoria: %d\n", 
-           tabla->total_paginas, list_size(tabla->paginas));
-    
-    for (int i = 0; i < list_size(tabla->paginas); i++) {
-        t_pagina* pagina = list_get(tabla->paginas, i);
-        printf("Página %u: %s | Marco: %u | Flags: %s%s | Acceso: %ld\n",
-               pagina->numero_pagina,
-               pagina->presente ? "PRESENTE" : "AUSENTE",
-               pagina->marco,
-               pagina->modificada ? "M" : "-",
-               pagina->referenciada ? "R" : "-",
-               pagina->ultimo_acceso);
-    }
-    printf("════════════════════════════════════════\n\n");
 }

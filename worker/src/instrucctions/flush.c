@@ -19,7 +19,7 @@ void execute_flush(const char *instruccion, t_log *logger, int storage_fd)
 
     // logger_info(logger, "Ejecutando FLUSH para %s.", file_tag);
 
-    // t_list* paginas_sucias = memoria_get_paginas_sucias(file_tag);
+    // t_list* paginas_sucias = memoria_get_paginas_modificadas(file_tag);
 
     // if (list_is_empty(paginas_sucias)) {
     //     log_info(logger, "No se encontraron páginas modificadas para %s.", file_tag);

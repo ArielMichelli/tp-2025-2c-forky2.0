@@ -77,7 +77,7 @@ int main(int argc, char *argv[])
     // IMPORTANTE: Se inicializa DESPUÉS del handshake para usar el block_size del Storage
     t_algoritmo_reemplazo algoritmo = parse_algoritmo_reemplazo(config->algoritmo_reemplazo);
 
-    if (memoria_interna_init(config->tam_memoria, block_size, config->retardo_memoria, algoritmo) < 0)
+    if (memoria_interna_init(config->tam_memoria, block_size, config->retardo_memoria, algoritmo, storage_conn, logger) < 0)
     {
         log_error(logger, "[CORE] Error al inicializar la memoria interna.");
         disconnect_storage_server(logger, storage_conn);

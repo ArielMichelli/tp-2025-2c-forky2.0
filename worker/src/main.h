@@ -19,9 +19,6 @@ extern t_log* logger;
 // ========================================
 // MEMORIA INTERNA DEL WORKER - PAGINACIÓN
 // ========================================
-
-// Por enunciado del TP solamente usa LRU y CLOCK-M ( por ahora )
-// Algoritmos de reemplazo
 typedef enum {
     ALGORITMO_LRU,
     ALGORITMO_CLOCK_M
@@ -102,7 +99,7 @@ uint32_t parse_worker_id(const char* arg);
 // ========================================
 
 // Inicialización y destrucción
-int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint32_t retardo_memoria, t_algoritmo_reemplazo algoritmo);
+int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint32_t retardo_memoria, t_algoritmo_reemplazo algoritmo, int storage_fd, t_log* log);
 void memoria_interna_destroy(void);
 
 // Gestión de tablas de páginas
@@ -132,7 +129,7 @@ uint32_t memoria_marcos_libres(void);
 void memoria_dump_tabla_paginas(const char* file_tag);
 
 
-t_list* memoria_get_paginas_sucias(const char* file_tag);
+t_list* memoria_get_paginas_modificadas(const char* file_tag);
 void* memoria_get_datos_pagina(int marco);
 
 #endif /* WORKER_H */
