@@ -95,6 +95,16 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         sleep(3); // REMOVE: Pausa controlada entre instrucciones
     }
 
+    // Si llegamos hasta aquí, la query finalizó exitosamente (no fue desalojada)
+    // Notificar al Master que la query terminó
+    log_info(logger, "## Query %u: Finalizó correctamente", query_id);
+    
+    if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
+        log_error(logger, "[PROCESS] [WORKER] Error al notificar fin de query %u al Master", query_id);
+    } else {
+        log_debug(logger, "[PROCESS] [WORKER] Notificación de fin de query %u enviada al Master", query_id);
+    }
+
     // Limpieza
     free(instrucciones[0]);
     free(instrucciones);

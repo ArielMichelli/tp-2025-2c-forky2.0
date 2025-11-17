@@ -794,3 +794,25 @@ int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_
     return 0;
 }
 
+// ========================================
+// Worker → Master: Finalización de Query
+// ========================================
+int protocol_send_worker_query_finished(int fd, uint32_t query_id) {
+    uint8_t op = OP_WORKER_QUERY_FINISHED;
+    uint32_t query_id_net = htonl(query_id);
+
+    if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+
+    return 0;
+}
+
+int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id) {
+    uint32_t query_id_net;
+
+    if (recv(fd, &query_id_net, 4, MSG_WAITALL) != 4) return -1;
+    *out_query_id = ntohl(query_id_net);
+
+    return 0;
+}
+
