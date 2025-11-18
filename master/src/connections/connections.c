@@ -54,6 +54,7 @@ t_client_connection* accept_clients(t_log *logger, int server_socket, t_list *cl
     metadata_clear(meta);
 
     return cliente;
+    
 }
 
 void* check_connections_thread(void* arg) {
