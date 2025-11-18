@@ -400,7 +400,7 @@ void *handle_client_thread(void *arg)
                             t_metadata *m = metadata_create(LOG_CORE);
                             metadata_add(m, "QueryID", string_from_format("%u", completed_query_id));
                             metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Se terminó la Query %u, en el Worker %u", completed_query_id);
+                            logger_info(logger, "## Se terminó la Query en el Worker", m);
                             metadata_clear(m);
                         }
 
@@ -476,6 +476,84 @@ void *handle_client_thread(void *arg)
 
                     if (read_data)
                         free(read_data);
+                }
+            }
+
+            // CODIGO PARA MANEJAR OP_WORKER_QUERY_FINISHED <=== REVISAR FUERTEMENTE
+            else if (peek_res > 0 && op_peek == OP_WORKER_QUERY_FINISHED)
+            {
+                // Worker notifica que finalizó exitosamente una query
+                uint32_t finished_query_id = 0;
+                
+                log_info(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
+                
+                // Consumir el opcode que ya vimos con peek
+                uint8_t op_consume = 0;
+                if (recv(client->socket_conn, &op_consume, 1, 0) <= 0) {
+                    log_error(logger, "[MASTER] Error al consumir opcode");
+                    continue;
+                }
+
+                if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
+                {
+                    log_info(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
+                    
+                    // Buscar la session correspondiente
+                    t_query_session *finished_session = NULL;
+
+                    if (args->query_sessions && args->query_sessions_mutex)
+                    {
+                        pthread_mutex_lock(args->query_sessions_mutex);
+                        for (int i = 0; i < list_size(args->query_sessions); i++)
+                        {
+                            t_query_session *sess = list_get(args->query_sessions, i);
+                            if (sess->query_id == finished_query_id)
+                            {
+                                finished_session = sess;
+                                break;
+                            }
+                        }
+                        pthread_mutex_unlock(args->query_sessions_mutex);
+                    }
+
+                    if (finished_session)
+                    {
+                        // Enviar notificación de éxito al QueryControl
+                        if (protocol_send_query_result(finished_session->querycontrol_socket,
+                                                       finished_query_id, "SUCCESS") == 0)
+                        {
+                            // Log obligatorio: Finalización exitosa de Query
+                            t_metadata *m = metadata_create(LOG_CORE);
+                            metadata_add(m, "QueryID", string_from_format("%u", finished_query_id));
+                            metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
+                            logger_info(logger, "## Query %u finalizó exitosamente - notificando a QueryControl", m);
+                            metadata_clear(m);
+                        }
+
+                        // Marcar worker como disponible nuevamente
+                        if (args->workers_list && args->workers_list_mutex)
+                        {
+                            pthread_mutex_lock(args->workers_list_mutex);
+                            for (int i = 0; i < list_size(args->workers_list); i++)
+                            {
+                                t_worker_info *winfo = list_get(args->workers_list, i);
+                                if (winfo->socket_conn == client->socket_conn)
+                                {
+                                    winfo->is_busy = false;
+                                    break;
+                                }
+                            }
+                            pthread_mutex_unlock(args->workers_list_mutex);
+                        }
+
+                        // Marcar session como inactiva
+                        if (args->query_sessions && args->query_sessions_mutex)
+                        {
+                            pthread_mutex_lock(args->query_sessions_mutex);
+                            finished_session->is_active = false;
+                            pthread_mutex_unlock(args->query_sessions_mutex);
+                        }
+                    }
                 }
             }
         }
@@ -836,10 +914,10 @@ void *aging_thread(void *arg)
     while (true)
     {
         // Dormir por TIEMPO_AGING milisegundos
-        //usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
+        usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
         
         if (query_sessions && query_sessions_mutex)
-        {-
+        {
             pthread_mutex_lock(query_sessions_mutex);
             
             time_t current_time = time(NULL);

@@ -809,7 +809,7 @@ int protocol_send_worker_query_finished(int fd, uint32_t query_id) {
 
 int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id) {
     uint32_t query_id_net;
-
+    
     if (recv(fd, &query_id_net, 4, MSG_WAITALL) != 4) return -1;
     *out_query_id = ntohl(query_id_net);
 

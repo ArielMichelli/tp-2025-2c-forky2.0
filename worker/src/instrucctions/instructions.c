@@ -99,10 +99,14 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
     // Notificar al Master que la query terminó
     log_info(logger, "## Query %u: Finalizó correctamente", query_id);
     
+    log_info(logger, "[WORKER] Enviando OP_WORKER_QUERY_FINISHED al Master para query %u", query_id);
+    
     if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
-        log_error(logger, "[PROCESS] [WORKER] Error al notificar fin de query %u al Master", query_id);
+        log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
     } else {
-        log_debug(logger, "[PROCESS] [WORKER] Notificación de fin de query %u enviada al Master", query_id);
+        log_info(logger, "[WORKER] Notificación de fin de query %u enviada exitosamente al Master", query_id);
+        // Dar tiempo al Master para procesar el mensaje antes de continuar
+        sleep(1);
     }
 
     // Limpieza
