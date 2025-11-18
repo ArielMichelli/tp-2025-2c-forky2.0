@@ -30,15 +30,11 @@ void execute_create(const char *instruccion, t_log *logger, int storage_fd)
     const char *tag = colon + 1;
 
     // Ejecución de CREATE
-    log_info(logger, "[CREATE] [WORKER → STORAGE] Iniciando creación de File=%s Tag=%s", file, tag);
-
     if (protocol_send_worker_create(storage_fd, file, tag, 0) < 0)
     {
-        log_error(logger, "[CREATE] [WORKER → STORAGE] Fallo al enviar solicitud de creación — File=%s Tag=%s", file, tag);
+        log_error(logger, "[CREATE] Error al enviar — File=%s Tag=%s", file, tag);
         return;
     }
-
-    log_info(logger, "[CREATE] [WORKER → STORAGE] Solicitud de creación enviada correctamente — Esperando respuesta");
 
     // Esperar respuesta
     uint8_t resp;
@@ -46,14 +42,10 @@ void execute_create(const char *instruccion, t_log *logger, int storage_fd)
 
     if (recv_status <= 0)
     {
-        log_error(logger, "[CREATE] [STORAGE → WORKER] No se recibió respuesta de Storage — File=%s Tag=%s", file, tag);
+        log_error(logger, "[CREATE] No se recibió respuesta — File=%s Tag=%s", file, tag);
     }
-    else if (resp == ST_OK)
+    else if (resp != ST_OK)
     {
-        log_info(logger, "[CREATE] [STORAGE → WORKER] Creación confirmada — File=%s Tag=%s", file, tag);
-    }
-    else
-    {
-        log_error(logger, "[CREATE] [STORAGE → WORKER] Creación rechazada o con error — File=%s Tag=%s", file, tag);
+        log_error(logger, "[CREATE] Error en creación — File=%s Tag=%s", file, tag);
     }
 }

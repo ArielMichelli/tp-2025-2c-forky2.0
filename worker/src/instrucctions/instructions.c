@@ -16,15 +16,8 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         return;
     }
 
-    log_info(logger, "[PROCESS] [WORKER] Script cargado correctamente — path=%s", path);
-
     uint32_t query_id = (uint32_t)atoi(id_worker);
     current_query_id = query_id;  // Setear query_id global para logs de memoria
-
-    // Log de reanudación si PC > 0
-    if (*pc > 0) {
-        log_info(logger, "[PROCESS] [WORKER] Reanudando ejecución desde PC=%d (query desalojada previamente)", *pc);
-    }
 
     // Ejecución secuencial: comenzar desde el PC guardado (puede ser 0 para nueva query o > 0 para reanudación)
     for (int i = *pc; instrucciones[i]; ++i)
@@ -95,16 +88,15 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         sleep(3); // REMOVE: Pausa controlada entre instrucciones
     }
 
-    // Si llegamos hasta aquí, la query finalizó exitosamente (no fue desalojada)
+    // Si llegamos hasta aca, la query finalizó exitosamente (no fue desalojada, VIVA!!)
+    log_debug(logger, "=================================================================");
+    log_debug(logger, "## Query %u: EJECUCIÓN FINALIZADA EXITOSAMENTE", query_id);
+    log_debug(logger, "=================================================================");
+    
     // Notificar al Master que la query terminó
-    log_info(logger, "## Query %u: Finalizó correctamente", query_id);
-    
-    log_info(logger, "[WORKER] Enviando OP_WORKER_QUERY_FINISHED al Master para query %u", query_id);
-    
     if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
         log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
     } else {
-        log_info(logger, "[WORKER] Notificación de fin de query %u enviada exitosamente al Master", query_id);
         // Dar tiempo al Master para procesar el mensaje antes de continuar
         sleep(1);
     }
@@ -112,8 +104,6 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
     // Limpieza
     free(instrucciones[0]);
     free(instrucciones);
-
-    log_info(logger, "[PROCESS] [WORKER] Ejecución del script finalizada — path=%s", path);
 }
 
 // Revisión periódica de desalojo
