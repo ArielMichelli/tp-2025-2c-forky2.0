@@ -86,8 +86,9 @@ int main(int argc, char *argv[])
         abort();
     }
 
-    log_info(logger, "[CORE] Memoria interna inicializada. tam=%dB página=%uB alg=%s retardo=%dms",
-             config->tam_memoria, block_size, config->algoritmo_reemplazo, config->retardo_memoria);
+    uint32_t cantidad_marcos = config->tam_memoria / block_size;
+    log_info(logger, "\x1b[32m[CORE] Memoria interna inicializada. tam=%dB página=%uB marcos=%u alg=%s retardo=%dms\x1b[32m",
+             config->tam_memoria, block_size, cantidad_marcos, config->algoritmo_reemplazo, config->retardo_memoria);
 
     // === Conexión al Master ===
     int worker_id_int = atoi(id_worker); // Convertir string a int
@@ -108,7 +109,7 @@ int main(int argc, char *argv[])
 
         if (result == 0)
         {
-            log_info(logger, "## Query %u: Se recibe la Query. El path de operaciones es: %s", pc, received_path);
+            log_info(logger, "\x1b[35m## Query %u: Se recibe la Query. El path de operaciones es: %s\x1b[0m", pc, received_path);
 
             // Ejecutar la tarea pasando Storage y Master
             ejecutar_tarea(received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);

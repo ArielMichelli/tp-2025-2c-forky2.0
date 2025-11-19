@@ -27,7 +27,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         // Antes de ejecutar, revisar si Master solicita desalojo
         if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
         {
-            log_info(logger, "## Query %u: Desalojada por pedido del Master", query_id);
+            log_info(logger, "\x1b[35m## Query %u: Desalojada por pedido del Master\x1b[0m", query_id);
             break;
         }
 
@@ -44,7 +44,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
                                          : tipo == INST_END        ? "END"
                                                                    : "UNKNOWN";
 
-        log_info(logger, "## Query %u: FETCH - Program Counter: %d - %s", query_id, i, instrucciones[i]);
+        log_info(logger, "\x1b[35m## Query %u: FETCH - Program Counter: %d - %s\x1b[0m", query_id, i, instrucciones[i]);
 
         switch (tipo)
         {
@@ -73,7 +73,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
             execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
-            log_info(logger, "## Query %u: - Instrucción realizada: %s", query_id, instrucciones[i]);
+            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, instrucciones[i]);
             break;
         default:
             log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%d texto=%s", i, instrucciones[i]);
@@ -82,7 +82,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
 
         // Log obligatorio de instrucción realizada (excepto END que ya tiene su log)
         if (tipo != INST_END && tipo != INST_UNK) {
-            log_info(logger, "## Query %u: - Instrucción realizada: %s", query_id, nombre);
+            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, nombre);
         }
 
         sleep(3); // REMOVE: Pausa controlada entre instrucciones
