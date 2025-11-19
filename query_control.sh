@@ -12,7 +12,7 @@ NC='\033[0m' # No Color
 
 # Parámetros por defecto para Query Control
 CONFIG_FILE="query.config"
-QUERY_FILE="query_instrucciones.txt"
+QUERY_FILE="query_instrucciones1.txt"
 PRIORIDAD="1"
 
 # Directorio del módulo Query Control

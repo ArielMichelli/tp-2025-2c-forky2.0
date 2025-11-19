@@ -56,9 +56,9 @@ int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint
         return -1;
     }
     
-    // Inicializar campos básicos desde el archivo config
+    // Cargo y guardo los parametros del archivo de configuración
     memoria_worker->tamanio_total = tamanio_memoria;
-    memoria_worker->tamanio_pagina = tamanio_pagina;
+    memoria_worker->tamanio_pagina = tamanio_pagina; // Este es el block_size de Storage
     memoria_worker->total_marcos = tamanio_memoria / tamanio_pagina;
     memoria_worker->retardo_memoria = retardo_memoria;
     memoria_worker->algoritmo_reemplazo = algoritmo;
@@ -82,6 +82,7 @@ int memoria_interna_init(uint32_t tamanio_memoria, uint32_t tamanio_pagina, uint
     return 0;
 }
 
+// Limpieza de memoria interna:
 void memoria_interna_destroy(void) {
     if (!memoria_worker) return;
     
@@ -97,6 +98,7 @@ void memoria_interna_destroy(void) {
     memoria_worker = NULL;
 }
 
+// Se crea una nueva tabla de páginas para un File:Tag dado ==> puede crecer dinamicamente
 t_tabla_paginas* memoria_crear_tabla_paginas(const char* file_tag, uint32_t total_paginas) {
     if (!memoria_worker || !file_tag) return NULL;
     
@@ -123,6 +125,7 @@ t_tabla_paginas* memoria_crear_tabla_paginas(const char* file_tag, uint32_t tota
     return tabla;
 }
 
+// Buscar una tabla de páginas por File:Tag
 t_tabla_paginas* memoria_buscar_tabla_paginas(const char* file_tag) {
     if (!memoria_worker || !file_tag) return NULL;
     
@@ -135,6 +138,7 @@ t_tabla_paginas* memoria_buscar_tabla_paginas(const char* file_tag) {
     return NULL;
 }
 
+// Destruir una tabla de páginas y sus páginas asociadas
 void memoria_destruir_tabla_paginas(t_tabla_paginas* tabla) {
     if (!tabla) return;
     
@@ -156,11 +160,13 @@ void memoria_destruir_tabla_paginas(t_tabla_paginas* tabla) {
 // FUNCIONES DE ACCESO A MEMORIA CON PAGINACIÓN
 // ========================================
 
+//  memoria_leer_pagina:(file_tag, numero_pagina, desplazamiento(de 0 a tam_pag -1), buffer, tamanio): Lee datos de una página específica
 int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, void* buffer, uint32_t tamanio) {
     if (!memoria_worker || !file_tag || !buffer) return -1;
-    
+
+    // Ante lecturas y escrituras hay que simular retardo..
     _simular_retardo_memoria();
-    
+    // Evita la condicion de carrera en caso de que varias queries accedan a memoria simultaneamente
     pthread_mutex_lock(&memoria_worker->mutex_memoria);
     
     t_tabla_paginas* tabla = memoria_buscar_tabla_paginas(file_tag);
@@ -180,7 +186,7 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
     }
     
     if (!pagina->presente) {
-        // Log obligatorio de memoria miss
+        // Log obligatorio de memoria miss ==> PF ==> la pagina no esta en memoria
         char file_copy[256];
         strncpy(file_copy, file_tag, sizeof(file_copy) - 1);
         file_copy[sizeof(file_copy) - 1] = '\0';

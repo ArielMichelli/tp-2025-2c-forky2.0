@@ -47,6 +47,7 @@ int main(int argc, char *argv[])
     }
 
     // Worker -> Storage: Handshake
+    // Convierto el id de worker a entero sin signo y se lo envio a Storage
     uint32_t worker_id = (uint32_t)atoi(id_worker);
     if (protocol_send_worker_handshake(storage_conn, worker_id) < 0)
     {
@@ -56,6 +57,7 @@ int main(int argc, char *argv[])
     }
 
     // Storage -> Worker: Handshake OK o Error
+    // Recibo el OK o error del Storage y si esta OK recibo el block_size
     uint32_t block_size = 0;
     int result = protocol_recv_storage_handshake_ok(storage_conn, &block_size);
 
