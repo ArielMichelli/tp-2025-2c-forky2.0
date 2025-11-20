@@ -381,15 +381,23 @@ static void *worker_thread(void *arg)
                     tag[tag_len] = '\0';
                 }
 
-                // Log y respuesta
-                if (tag) {
-                    log_info(STORAGE_LOG, "##%s '%s:%s' -> OK (mock)", op_name, file, tag);
-                    free(tag);
+                // Ejecutar operación real según el tipo
+                if (op == OP_STORAGE_DELETE) {
+                    // DELETE solo recibe file (que en realidad es file:tag completo)
+                    log_info(STORAGE_LOG, "##DELETE '%s'", file);
+                    handle_delete_file_tag(data->punto_montaje, file);
+                    send(fd, (uint8_t[]){ST_OK}, 1, 0);
                 } else {
-                    log_info(STORAGE_LOG, "##%s '%s' -> OK (mock)", op_name, file);
+                    // COMMIT/FLUSH requieren tag adicional
+                    if (tag) {
+                        log_info(STORAGE_LOG, "##%s '%s:%s' -> OK (mock)", op_name, file, tag);
+                        free(tag);
+                    } else {
+                        log_info(STORAGE_LOG, "##%s '%s' -> OK (mock)", op_name, file);
+                    }
+                    send(fd, (uint8_t[]){ST_OK}, 1, 0);
                 }
                 
-                send(fd, (uint8_t[]){ST_OK}, 1, 0);
                 free(file);
             }
     }

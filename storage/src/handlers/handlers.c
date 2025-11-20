@@ -158,3 +158,34 @@ extern t_log* STORAGE_LOG;
         return md5_str; // liberar luego con free()
     }
 
+/*
+    Elimina un archivo File:Tag del sistema de archivos.
+    Elimina el archivo .txt que contiene el MD5 asociado al tag.
+*/
+void handle_delete_file_tag(const char* punto_montaje, const char* file_tag) {
+    if (!file_tag || strlen(file_tag) == 0) {
+        log_error(STORAGE_LOG, "File:Tag inválido recibido en DELETE");
+        return;
+    }
+    
+    char files_path[512];
+    snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
+    
+    // Construir ruta del archivo tag
+    char tag_path[512];
+    snprintf(tag_path, sizeof(tag_path), "%s/%s.txt", files_path, file_tag);
+    
+    // Verificar si el archivo existe
+    if (access(tag_path, F_OK) != 0) {
+        log_warning(STORAGE_LOG, "El archivo '%s' no existe, no se puede eliminar", file_tag);
+        return;
+    }
+    
+    // Eliminar el archivo
+    if (unlink(tag_path) == 0) {
+        log_info(STORAGE_LOG, "Archivo '%s' eliminado exitosamente", file_tag);
+    } else {
+        log_error(STORAGE_LOG, "Error al eliminar archivo '%s': %s", file_tag, strerror(errno));
+    }
+}
+

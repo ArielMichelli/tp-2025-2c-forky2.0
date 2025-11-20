@@ -27,6 +27,9 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         // Antes de ejecutar, revisar si Master solicita desalojo
         if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
         {
+            // FLUSH implícito: Persistir todas las páginas modificadas antes del desalojo
+            flush_all_modified_pages(logger, storage_fd);
+            
             log_info(logger, "\x1b[35m## Query %u: Desalojada por pedido del Master\x1b[0m", query_id);
             break;
         }
@@ -74,7 +77,23 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
             break;
         case INST_END:
             log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, instrucciones[i]);
-            break;
+            
+            // Notificar al Master que la query terminó
+            log_debug(logger, "=================================================================");
+            log_debug(logger, "## Query %u: EJECUCIÓN FINALIZADA EXITOSAMENTE", query_id);
+            log_debug(logger, "=================================================================");
+            
+            if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
+                log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
+            } else {
+                log_info(logger, "[WORKER] Query %u finalizada - Notificación enviada al Master", query_id);
+                // Dar tiempo al Master para procesar el mensaje antes de continuar
+                sleep(1);
+            }
+            
+            // Salir del loop de ejecución
+            goto query_finished;
+            
         default:
             log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%d texto=%s", i, instrucciones[i]);
             break;
@@ -88,18 +107,7 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         sleep(3); // REMOVE: Pausa controlada entre instrucciones
     }
 
-    // Si llegamos hasta aca, la query finalizó exitosamente (no fue desalojada, VIVA!!)
-    log_debug(logger, "=================================================================");
-    log_debug(logger, "## Query %u: EJECUCIÓN FINALIZADA EXITOSAMENTE", query_id);
-    log_debug(logger, "=================================================================");
-    
-    // Notificar al Master que la query terminó
-    if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
-        log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
-    } else {
-        // Dar tiempo al Master para procesar el mensaje antes de continuar
-        sleep(1);
-    }
+query_finished:
 
     // Limpieza
     free(instrucciones[0]);

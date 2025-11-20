@@ -33,5 +33,6 @@ void execute_delete(const char *instruccion, t_log *logger, int storage_fd);
 
 // Funciones auxiliares
 void handle_create_file_tag(const char* origen, const char* destino);
+void flush_all_modified_pages(t_log *logger, int storage_fd);
 
 #endif /* INSTRUCCTION_H */

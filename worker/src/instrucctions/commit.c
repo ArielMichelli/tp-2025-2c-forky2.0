@@ -16,6 +16,11 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
         return;
     }
 
+    // Guardar copia del file_tag antes de modificarlo con strtok
+    char file_tag_original[256];
+    strncpy(file_tag_original, file_tag, sizeof(file_tag_original) - 1);
+    file_tag_original[sizeof(file_tag_original) - 1] = '\0';
+
     char *file = strtok(file_tag, ":");
     char *tag  = strtok(NULL, ":");
     if (!file || !tag) {
@@ -24,8 +29,10 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     }
 
     // Ejecución
-    // Ejecutar flush implícito
-    execute_flush(instruccion, logger, storage_fd);
+    // Ejecutar flush implícito previo al commit
+    char flush_instruction[256];
+    snprintf(flush_instruction, sizeof(flush_instruction), "FLUSH %s", file_tag_original);
+    execute_flush(flush_instruction, logger, storage_fd);
 
     // Enviar al Storage
     if (protocol_send_worker_commit(storage_fd, file, tag) < 0) {
