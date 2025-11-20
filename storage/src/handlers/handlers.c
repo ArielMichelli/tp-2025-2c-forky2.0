@@ -6,8 +6,9 @@
 #include <errno.h>
 #include <unistd.h>
 #include <commons/log.h>
+#include <commons/string.h>
+#include <commons/crypto.h>
 #include <handlers/handlers.h>
-#include <openssl/md5.h>
 
 extern t_log* STORAGE_LOG;
 
@@ -148,13 +149,8 @@ extern t_log* STORAGE_LOG;
 
 
     char* calcular_md5(const void* data, size_t size) {
-        unsigned char digest[MD5_DIGEST_LENGTH];
-        MD5((unsigned char*)data, size, digest);
-
-        char* md5_str = malloc(33); // 32 hex + '\0'
-        for (int i = 0; i < MD5_DIGEST_LENGTH; i++)
-            sprintf(&md5_str[i * 2], "%02x", digest[i]);
-
+        // Usar crypto_md5() de commons (obligatorio según enunciado)
+        char* md5_str = string_from_format("%s", crypto_md5((void*)data, size));
         return md5_str; // liberar luego con free()
     }
 

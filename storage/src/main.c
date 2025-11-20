@@ -6,8 +6,10 @@
 #include <stdio.h>
 #include <errno.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <utils/sockets.h>         
 #include "connections/connections.h"
+#include "fs_init/fs_init.h"
 
 t_log* STORAGE_LOG;
 
@@ -36,13 +38,25 @@ int main(int argc, char** argv) {
 
     // Leer parámetros del config
     int puerto = config_get_int_value(cfg, "PUERTO_ESCUCHA");
+    char* fresh_start_str = config_get_string_value(cfg, "FRESH_START");
+    bool fresh_start = (strcmp(fresh_start_str, "TRUE") == 0 || strcmp(fresh_start_str, "true") == 0);
+    
     // Obtener valor del punto de montaje y duplicarlo
     const char* punto_tmp = config_get_string_value(cfg, "PUNTO_MONTAJE");
     char* punto = strdup(punto_tmp);  // hacemos una copia segura del string
 
+    // Crear directorio raíz si no existe
     if (mkdir(punto, 0755) == -1 && errno != EEXIST) {
         perror("mkdir PUNTO_MONTAJE");
         free(punto);
+        return 1;
+    }
+
+    // Inicializar el File System
+    if (!fs_init(punto, fresh_start, STORAGE_LOG)) {
+        log_error(STORAGE_LOG, "Error al inicializar el File System");
+        free(punto);
+        config_destroy(cfg);
         return 1;
     }
 
