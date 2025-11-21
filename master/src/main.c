@@ -364,6 +364,28 @@ void *handle_client_thread(void *arg)
             uint8_t op_peek = 0;
             int peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
 
+            // Log de diagnóstico: ver qué retorna el peek
+            if (peek_res > 0)
+            {
+                // Solo logear si es un opcode válido para Master-Worker
+                if (op_peek == OP_MASTER_QUERY_COMPLETE || 
+                    op_peek == OP_QUERY_READ_MESSAGE || 
+                    op_peek == OP_WORKER_QUERY_FINISHED)
+                {
+                    log_info(logger, "[MASTER] Peek detectó mensaje válido del Worker %u (socket %d) - opcode=0x%02X", 
+                             client->worker_id, client->socket_conn, op_peek);
+                }
+                else
+                {
+                    log_warning(logger, "[MASTER] Peek detectó opcode INVÁLIDO del Worker %u (socket %d) - opcode=0x%02X (esperado: 0x23, 0x13 o 0x17)", 
+                                client->worker_id, client->socket_conn, op_peek);
+                    // Consumir el byte basura para limpiarlo del buffer
+                    uint8_t trash;
+                    recv(client->socket_conn, &trash, 1, 0);
+                    continue; // Saltar al siguiente ciclo del while
+                }
+            }
+
             if (peek_res > 0 && op_peek == OP_MASTER_QUERY_COMPLETE)
             {
                 // Worker completó una query
