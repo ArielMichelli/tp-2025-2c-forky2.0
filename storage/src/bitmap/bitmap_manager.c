@@ -146,3 +146,68 @@ uint32_t bitmap_count_free_blocks(t_bitmap_manager* manager) {
     
     return free_count;
 }
+
+//Busca en el bitmap un bit en 0, lo pone en 1 y devuelve el número de bloque.
+int reservar_bloque_libre(t_bitmap_manager* manager) {
+    if (!manager) {
+        return -1;
+    }
+    
+    // Buscar primer bloque libre (bit en 0)
+    int32_t bloque_libre = bitmap_find_free_block(manager);
+    if (bloque_libre == -1) {
+        log_warning(manager->logger, "No hay bloques libres disponibles");
+        return -1;
+    }
+    
+    // Marcar como ocupado (bit en 1)
+    if (!bitmap_set_block_used(manager, (uint32_t)bloque_libre)) {
+        log_error(manager->logger, "Error al marcar bloque %d como ocupado", bloque_libre);
+        return -1;
+    }
+    
+    // Sincronizar a disco
+    if (!bitmap_sync_to_disk(manager)) {
+        log_error(manager->logger, "Error al sincronizar bitmap después de reservar bloque %d", bloque_libre);
+        // Revertir el cambio
+        bitmap_set_block_free(manager, (uint32_t)bloque_libre);
+        return -1;
+    }
+    
+    log_info(manager->logger, "Bloque %d reservado exitosamente", bloque_libre);
+    return bloque_libre;
+}
+
+//Pone el bit en 0 para liberar el bloque.
+bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero) {
+    if (!manager) {
+        return false;
+    }
+    
+    if (numero >= manager->num_blocks) {
+        log_error(manager->logger, "Número de bloque inválido: %u (máximo: %u)", 
+                 numero, manager->num_blocks - 1);
+        return false;
+    }
+    
+    // Verificar que el bloque esté ocupado
+    if (!bitmap_is_block_used(manager, numero)) {
+        log_warning(manager->logger, "Intento de liberar bloque ya libre: %u", numero);
+        return false;
+    }
+    
+    // Liberar bloque (bit en 0)
+    if (!bitmap_set_block_free(manager, numero)) {
+        log_error(manager->logger, "Error al liberar bloque %u", numero);
+        return false;
+    }
+    
+    // Sincronizar a disco
+    if (!bitmap_sync_to_disk(manager)) {
+        log_error(manager->logger, "Error al sincronizar bitmap después de liberar bloque %u", numero);
+        return false;
+    }
+    
+    log_info(manager->logger, "Bloque %u liberado exitosamente", numero);
+    return true;
+}
