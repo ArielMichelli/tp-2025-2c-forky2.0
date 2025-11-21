@@ -364,10 +364,9 @@ void *handle_client_thread(void *arg)
             uint8_t op_peek = 0;
             int peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
 
-            // Log de diagnóstico: ver qué retorna el peek
+            // Log de diagnóstico: ver qué retorna el peek (solo opcodes válidos)
             if (peek_res > 0)
             {
-                // Solo logear si es un opcode válido para Master-Worker
                 if (op_peek == OP_MASTER_QUERY_COMPLETE || 
                     op_peek == OP_QUERY_READ_MESSAGE || 
                     op_peek == OP_WORKER_QUERY_FINISHED)
@@ -377,12 +376,10 @@ void *handle_client_thread(void *arg)
                 }
                 else
                 {
-                    log_warning(logger, "[MASTER] Peek detectó opcode INVÁLIDO del Worker %u (socket %d) - opcode=0x%02X (esperado: 0x23, 0x13 o 0x17)", 
-                                client->worker_id, client->socket_conn, op_peek);
-                    // Consumir el byte basura para limpiarlo del buffer
-                    uint8_t trash;
-                    recv(client->socket_conn, &trash, 1, 0);
-                    continue; // Saltar al siguiente ciclo del while
+                    // Opcode no reconocido - puede ser basura o tráfico de otro módulo
+                    // NO consumir, simplemente ignorar en este ciclo
+                    log_info(logger, "[MASTER] Peek detectó opcode no reconocido del Worker %u - opcode=0x%02X (ignorando)", 
+                                client->worker_id, op_peek);
                 }
             }
 
