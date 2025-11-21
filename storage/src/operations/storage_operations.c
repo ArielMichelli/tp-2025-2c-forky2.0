@@ -101,20 +101,32 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
     uint32_t new_blocks = (new_size + ctx->block_size - 1) / ctx->block_size;
     
     if (new_blocks > old_blocks) {
-        // AGRANDAR: Asignar nuevos bloques apuntando al bloque 0
+        // AGRANDAR: Asignar nuevos bloques apuntando reservar bloques libres
         log_info(ctx->logger, "Agrandando de %u a %u bloques", old_blocks, new_blocks);
         
         for (uint32_t i = old_blocks; i < new_blocks; i++) {
-            // Crear hard link al bloque 0
-            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, 0, ctx->logger)) {
+            // Reservar bloque libre del bitmap
+            int physical_block = reservar_bloque_libre(ctx->bitmap);
+            if (physical_block == -1) {
+                log_error(ctx->logger, "No hay bloques físicos libres para asignar");
+                metadata_destroy(metadata);
+                return false;
+            }
+
+            // Crear hard link 
+            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, (uint32_t)physical_block, ctx->logger)) {
+                liberar_bloque(ctx->bitmap, (uint32_t)physical_block); // Si falla, liberar el bloque reservado
                 metadata_destroy(metadata);
                 return false;
             }
             
-            // Agregar bloque 0 a la lista
+            // Agregar bloque a la lista
             uint32_t* block_num = malloc(sizeof(uint32_t));
-            *block_num = 0;
+            *block_num = (uint32_t)physical_block;
             list_add(metadata->blocks, block_num);
+
+            log_debug(ctx->logger, "Bloque lógico %u -> bloque físico %d (hard link creado)", 
+                     i, physical_block);
         }
         
     } else if (new_blocks < old_blocks) {
@@ -141,8 +153,14 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
                 // st_nlink es la cantidad de hard links
                 if (st.st_nlink == 1) {
                     // Solo queda un link (el archivo físico original), liberar
-                    bitmap_set_block_free(ctx->bitmap, physical_block);
-                    log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
+                    if (liberar_bloque(ctx->bitmap, physical_block)) {
+                        log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
+                    } else {
+                        log_warning(ctx->logger, "Error al liberar bloque físico %u", physical_block);
+                    }
+                } else {
+                    log_debug(ctx->logger, "Bloque físico %u sigue referenciado (%ld links)", 
+                             physical_block, st.st_nlink - 1);
                 }
             }
         }
@@ -368,8 +386,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     
     // Verificar si el bloque físico tiene más de un hard link
     char block_path[512];
-    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",
-             ctx->punto_montaje, current_physical_block);
+    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, current_physical_block);
     
     struct stat st;
     if (stat(block_path, &st) != 0) {
@@ -382,9 +399,10 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     
     if (st.st_nlink > 1) {
         // Hay múltiples referencias, necesitamos un nuevo bloque físico
-        int32_t new_block = bitmap_find_free_block(ctx->bitmap);
+        // Usar reservar_bloque_libre()
+        int32_t new_block = reservar_bloque_libre(ctx->bitmap);
         if (new_block < 0) {
-            log_error(ctx->logger, "Error: No hay bloques libres disponibles");
+            log_error(ctx->logger, "Error: No hay bloques libres disponibles para Copy-on-Write");
             metadata_destroy(metadata);
             return false;
         }
@@ -395,11 +413,11 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
         remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, ctx->logger);
         
         // Crear nuevo hard link
-        create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, 
-                                 target_physical_block, ctx->logger);
-        
-        // Marcar nuevo bloque como ocupado
-        bitmap_set_block_used(ctx->bitmap, target_physical_block);
+        if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, target_physical_block, ctx->logger)) {
+            liberar_bloque(ctx->bitmap, target_physical_block); // Si falla, liberar el bloque reservado
+            metadata_destroy(metadata);
+            return false;
+        }
         
         // Actualizar metadata
         *physical_block_ptr = target_physical_block;
@@ -409,8 +427,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     }
     
     // Escribir datos en el bloque físico
-    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",
-             ctx->punto_montaje, target_physical_block);
+    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, target_physical_block);
     
     FILE* f = fopen(block_path, "wb");
     if (!f) {
@@ -439,8 +456,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
 }
 
 // READ: Leer un bloque lógico
-bool storage_read_block(t_storage_context* ctx, const char* file_name, const char* tag_name,
-                       uint32_t logical_block_num, void* buffer) {
+bool storage_read_block(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t logical_block_num, void* buffer) {
     log_info(ctx->logger, "READ: %s/%s bloque lógico %u", file_name, tag_name, logical_block_num);
     
     // Leer metadata
@@ -461,13 +477,11 @@ bool storage_read_block(t_storage_context* ctx, const char* file_name, const cha
     
     // Leer del bloque físico
     char block_path[512];
-    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",
-             ctx->punto_montaje, physical_block);
+    snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, physical_block);
     
     FILE* f = fopen(block_path, "rb");
     if (!f) {
-        log_error(ctx->logger, "Error al abrir bloque físico %u para lectura: %s", 
-                 physical_block, strerror(errno));
+        log_error(ctx->logger, "Error al abrir bloque físico %u para lectura: %s", physical_block, strerror(errno));
         metadata_destroy(metadata);
         return false;
     }
@@ -515,8 +529,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
         
         // Verificar referencias restantes
         char block_path[512];
-        snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",
-                 ctx->punto_montaje, physical_block);
+        snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, physical_block);
         
         struct stat st;
         if (stat(block_path, &st) == 0 && st.st_nlink == 1) {
