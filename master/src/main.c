@@ -484,12 +484,12 @@ void *handle_client_thread(void *arg)
             {
                 uint32_t finished_query_id = 0;
                 
-                log_debug(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
+                log_info(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
                 
                 // protocol_recv_worker_query_finished() consume el opcode internamente
                 if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
                 {
-                    log_debug(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
+                    log_info(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
                     
                     // Buscar la session correspondiente
                     t_query_session *finished_session = NULL;
@@ -533,6 +533,7 @@ void *handle_client_thread(void *arg)
                                 if (winfo->socket_conn == client->socket_conn)
                                 {
                                     winfo->is_busy = false;
+                                    log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
                                     break;
                                 }
                             }
@@ -545,8 +546,17 @@ void *handle_client_thread(void *arg)
                             pthread_mutex_lock(args->query_sessions_mutex);
                             finished_session->is_active = false;
                             pthread_mutex_unlock(args->query_sessions_mutex);
+                            log_info(logger, "[MASTER] Query %u marcada como inactiva", finished_query_id);
                         }
                     }
+                    else
+                    {
+                        log_error(logger, "[MASTER] ERROR: No se encontró la session para Query %u", finished_query_id);
+                    }
+                }
+                else
+                {
+                    log_error(logger, "[MASTER] ERROR: Fallo al recibir OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
                 }
             }
         }
