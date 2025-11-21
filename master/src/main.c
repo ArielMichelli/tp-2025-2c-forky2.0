@@ -1003,37 +1003,7 @@ void *scheduler_thread(void *arg)
                     pending_query = sess;
                     break; // FIFO: tomamos la primera pendiente
                 }
-            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
-            {
-                uint8_t opcode = 0;
-                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
-                    return -1;
-                
-                if (opcode != OP_WORKER_QUERY_FINISHED)
-                    return -2;
-                
-                // Leer query_id...
-            }            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
-            {
-                uint8_t opcode = 0;
-                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
-                    return -1;
-                
-                if (opcode != OP_WORKER_QUERY_FINISHED)
-                    return -2;
-                
-                // Leer query_id...
-            }            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
-            {
-                uint8_t opcode = 0;
-                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
-                    return -1;
-                
-                if (opcode != OP_WORKER_QUERY_FINISHED)
-                    return -2;
-                
-                // Leer query_id...
-            }            }
+            }
             pthread_mutex_unlock(query_sessions_mutex);
         }
 
