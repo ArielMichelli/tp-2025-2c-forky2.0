@@ -479,24 +479,17 @@ void *handle_client_thread(void *arg)
                 }
             }
 
-            // CODIGO PARA MANEJAR OP_WORKER_QUERY_FINISHED <=== REVISAR FUERTEMENTE
+            // Worker notifica que finalizó exitosamente una query (END)
             else if (peek_res > 0 && op_peek == OP_WORKER_QUERY_FINISHED)
             {
-                // Worker notifica que finalizó exitosamente una query
                 uint32_t finished_query_id = 0;
                 
-                log_info(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
+                log_debug(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
                 
-                // Consumir el opcode que ya vimos con peek
-                uint8_t op_consume = 0;
-                if (recv(client->socket_conn, &op_consume, 1, 0) <= 0) {
-                    log_error(logger, "[MASTER] Error al consumir opcode");
-                    continue;
-                }
-
+                // protocol_recv_worker_query_finished() consume el opcode internamente
                 if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
                 {
-                    log_info(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
+                    log_debug(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
                     
                     // Buscar la session correspondiente
                     t_query_session *finished_session = NULL;
@@ -522,11 +515,11 @@ void *handle_client_thread(void *arg)
                         if (protocol_send_query_result(finished_session->querycontrol_socket,
                                                        finished_query_id, "SUCCESS") == 0)
                         {
-                            // Log obligatorio: Finalización exitosa de Query
+                            // Log obligatorio: Finalización de Query
                             t_metadata *m = metadata_create(LOG_CORE);
                             metadata_add(m, "QueryID", string_from_format("%u", finished_query_id));
                             metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Query %u finalizó exitosamente - notificando a QueryControl", m);
+                            logger_info(logger, "## Finaliza la Query %u en el Worker %u", m, finished_query_id, client->worker_id);
                             metadata_clear(m);
                         }
 
@@ -1010,7 +1003,37 @@ void *scheduler_thread(void *arg)
                     pending_query = sess;
                     break; // FIFO: tomamos la primera pendiente
                 }
-            }
+            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
+            {
+                uint8_t opcode = 0;
+                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
+                    return -1;
+                
+                if (opcode != OP_WORKER_QUERY_FINISHED)
+                    return -2;
+                
+                // Leer query_id...
+            }            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
+            {
+                uint8_t opcode = 0;
+                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
+                    return -1;
+                
+                if (opcode != OP_WORKER_QUERY_FINISHED)
+                    return -2;
+                
+                // Leer query_id...
+            }            int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id)
+            {
+                uint8_t opcode = 0;
+                if (recv(fd, &opcode, sizeof(uint8_t), 0) != sizeof(uint8_t))  // ← INTENTA LEER OPCODE
+                    return -1;
+                
+                if (opcode != OP_WORKER_QUERY_FINISHED)
+                    return -2;
+                
+                // Leer query_id...
+            }            }
             pthread_mutex_unlock(query_sessions_mutex);
         }
 

@@ -808,11 +808,20 @@ int protocol_send_worker_query_finished(int fd, uint32_t query_id) {
 }
 
 int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id) {
-    uint32_t query_id_net;
+    // Leer opcode
+    uint8_t opcode = 0;
+    if (recv(fd, &opcode, sizeof(uint8_t), MSG_WAITALL) != sizeof(uint8_t))
+        return -1;
     
-    if (recv(fd, &query_id_net, 4, MSG_WAITALL) != 4) return -1;
+    if (opcode != OP_WORKER_QUERY_FINISHED)
+        return -2;
+    
+    // Leer query_id
+    uint32_t query_id_net;
+    if (recv(fd, &query_id_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t))
+        return -3;
+    
     *out_query_id = ntohl(query_id_net);
-
     return 0;
 }
 
