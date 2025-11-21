@@ -90,8 +90,6 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
                 log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
             } else {
                 log_info(logger, "[WORKER] Query %u finalizada - Notificación enviada al Master", query_id);
-                // Dar tiempo al Master para procesar el mensaje antes de continuar
-                sleep(1);
             }
             
             // Salir del loop de ejecución
@@ -106,8 +104,6 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         if (tipo != INST_END && tipo != INST_UNK) {
             log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, nombre);
         }
-
-        sleep(3); // REMOVE: Pausa controlada entre instrucciones
     }
 
 query_finished:
