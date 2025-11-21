@@ -20,9 +20,7 @@ uint32_t current_query_id = 0;  // ID de la query actualmente en ejecución
 
 static void _simular_retardo_memoria(void) {
     if (memoria_worker && memoria_worker->retardo_memoria > 0) {
-        // se lo bajo a modo de testear el TP rapido... despues lo ponemos en 1000
-        usleep(memoria_worker->retardo_memoria * 500);
-        //usleep(memoria_worker->retardo_memoria * 1000);
+        usleep(memoria_worker->retardo_memoria * 1000); // ms a microsegundos
     }
 }
 
