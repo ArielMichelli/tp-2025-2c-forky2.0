@@ -1,187 +1,165 @@
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <stdint.h>
-#include <sys/stat.h>
-#include <errno.h>
-#include <unistd.h>
-#include <commons/log.h>
-#include <commons/string.h>
-#include <commons/crypto.h>
-#include <handlers/handlers.h>
+// /*
+//  * Este archivo ya no se usa.
+//  * Toda la funcionalidad ha sido migrada a storage_operations.c
+//  * 
+//  * El sistema ahora usa un enfoque unificado en:
+//  * - FASE 1: Estructura física 
+//  * - FASE 2: Bitmap allocation
+//  * - FASE 3: Hard links + Copy-on-Write
+//  * - FASE 4: MD5 deduplication
+//  */
 
-extern t_log* STORAGE_LOG;
+//     void handle_write_file_tag(const char* punto_montaje, const char* tag, const void* data, uint32_t size) {
+//             if (!tag || strlen(tag) == 0) {
+//             log_error(STORAGE_LOG, "Tag inválido recibido en WRITE");s
+//             return;
+//         }
+//         char files_path[512];
+//         snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
 
-    void handle_create_file_tag(const char* punto_montaje, const char* tag) {
-        if (!tag || strlen(tag) == 0) {
-        log_error(STORAGE_LOG, "Tag inválido recibido");
-        return;
-    }
-    char files_path[512];
-    snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
+//         // Calcular hash MD5 del contenido
+//         char* md5_str = calcular_md5(data, size);
+//         log_info(STORAGE_LOG, "Hash MD5 del contenido: %s", md5_str);
 
-    // Crear la carpeta Files si no existe
-    struct stat st = {0};
-    if (stat(files_path, &st) == -1) {
-        if (mkdir(files_path, 0755) == -1) {
-            log_error(STORAGE_LOG, "No se pudo crear el directorio %s: %s", files_path, strerror(errno));
-            return;
-        }
-        log_info(STORAGE_LOG, "Directorio %s creado automáticamente", files_path);
-    }
+//         // Ruta del archivo basado en MD5 (para evitar duplicados)
+//         char md5_path[512];
+//         snprintf(md5_path, sizeof(md5_path), "%s/%s.bin", files_path, md5_str);
 
-    // Crear archivo vacío para el tag
-    char tag_path[512];
-    snprintf(tag_path, sizeof(tag_path), "%s/%s.txt", files_path, tag);
+//         // Verificar si ya existe
+//         if (access(md5_path, F_OK) == 0) {
+//             log_info(STORAGE_LOG, "Archivo con mismo MD5 ya existe, no se duplica.");
+//         } else {
+//             FILE* f = fopen(md5_path, "wb");
+//             if (!f) {
+//                 log_error(STORAGE_LOG, "Error creando archivo '%s': %s", md5_path, strerror(errno));
+//                 free(md5_str);
+//                 return;
+//             }
+//             fwrite(data, 1, size, f);
+//             fclose(f);
+//             log_info(STORAGE_LOG, "Archivo nuevo creado con hash %s", md5_str);
+//         }
 
-    FILE* f = fopen(tag_path, "w");
-    if (!f) {
-        log_error(STORAGE_LOG, "Error al crear archivo para tag '%s': %s", tag, strerror(errno));
-        return;
-    }
+//         // Ahora asociar el tag con ese MD5
+//         char tag_link[512];
+//         snprintf(tag_link, sizeof(tag_link), "%s/%s.txt", files_path, tag);
 
-    log_info(STORAGE_LOG, "Archivo creado correctamente para el tag '%s'", tag);
-    fclose(f);
-}
+//         FILE* link = fopen(tag_link, "w");
+//         if (!link) {
+//             log_error(STORAGE_LOG, "Error creando archivo de tag '%s': %s", tag_link, strerror(errno));
+//             free(md5_str);
+//             return;
+//         }
+//         fprintf(link, "%s\n", md5_str);
+//         fclose(link);
 
-    void handle_write_file_tag(const char* punto_montaje, const char* tag, const void* data, uint32_t size) {
-            if (!tag || strlen(tag) == 0) {
-            log_error(STORAGE_LOG, "Tag inválido recibido en WRITE");
-            return;
-        }
-        char files_path[512];
-        snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
+//         free(md5_str);
+//     }
 
-        // Calcular hash MD5 del contenido
-        char* md5_str = calcular_md5(data, size);
-        log_info(STORAGE_LOG, "Hash MD5 del contenido: %s", md5_str);
+// /* 
+//     Lee datos reales del archivo del tag dentro del FS.
+//     Devuelve un buffer dinámico que debe liberarse con free().
+// */
+//     void* handle_read_file_tag(const char* punto_montaje, const char* tag, uint32_t offset, uint32_t size) {
+//         if (!tag || strlen(tag) == 0) {
+//             log_error(STORAGE_LOG, "Tag inválido recibido en read");
+//             return NULL;
+//         }
+        
+//         if (!storage_ctx) {
+//             log_error(STORAGE_LOG, "Storage context no inicializado");
+//             return NULL;
+//         }
 
-        // Ruta del archivo basado en MD5 (para evitar duplicados)
-        char md5_path[512];
-        snprintf(md5_path, sizeof(md5_path), "%s/%s.bin", files_path, md5_str);
+//         // Parsear el formato FILE_NAME:TAG_NAME
+//         char* tag_copy = strdup(tag);
+//         char* colon = strchr(tag_copy, ':');
+//         if (!colon) {
+//             log_error(STORAGE_LOG, "Formato de tag inválido. Esperado: FILE_NAME:TAG_NAME");
+//             free(tag_copy);
+//             return NULL;
+//         }
 
-        // Verificar si ya existe
-        if (access(md5_path, F_OK) == 0) {
-            log_info(STORAGE_LOG, "Archivo con mismo MD5 ya existe, no se duplica.");
-        } else {
-            FILE* f = fopen(md5_path, "wb");
-            if (!f) {
-                log_error(STORAGE_LOG, "Error creando archivo '%s': %s", md5_path, strerror(errno));
-                free(md5_str);
-                return;
-            }
-            fwrite(data, 1, size, f);
-            fclose(f);
-            log_info(STORAGE_LOG, "Archivo nuevo creado con hash %s", md5_str);
-        }
+//         *colon = '\0';
+//         char* file_name = tag_copy;
+//         char* tag_name = colon + 1;
 
-        // Ahora asociar el tag con ese MD5
-        char tag_link[512];
-        snprintf(tag_link, sizeof(tag_link), "%s/%s.txt", files_path, tag);
+//         log_info(STORAGE_LOG, "Intentando leer %s/%s", file_name, tag_name);
+        
+//         // Calcular bloque lógico y offset dentro del bloque
+//         uint32_t block_size = storage_ctx->block_size;
+//         uint32_t logical_block = offset / block_size;
+//         uint32_t block_offset = offset % block_size;
 
-        FILE* link = fopen(tag_link, "w");
-        if (!link) {
-            log_error(STORAGE_LOG, "Error creando archivo de tag '%s': %s", tag_link, strerror(errno));
-            free(md5_str);
-            return;
-        }
-        fprintf(link, "%s\n", md5_str);
-        fclose(link);
+//         // Leer el bloque usando nuestro sistema
+//         void* block_buffer = malloc(block_size);
+//         if (!block_buffer) {
+//             log_error(STORAGE_LOG, "No se pudo reservar memoria para lectura de bloque");
+//             free(tag_copy);
+//             return NULL;
+//         }
 
-        free(md5_str);
-    }
+//         if (!storage_read_block(storage_ctx, file_name, tag_name, logical_block, block_buffer)) {
+//             log_error(STORAGE_LOG, "Error leyendo bloque %u de %s/%s", logical_block, file_name, tag_name);
+//             free(block_buffer);
+//             free(tag_copy);
+//             return NULL;
+//         }
 
-/* 
-    Lee datos reales del archivo del tag dentro del FS.
-    Devuelve un buffer dinámico que debe liberarse con free().
-*/
-    void* handle_read_file_tag(const char* punto_montaje, const char* tag, uint32_t offset, uint32_t size) {
-            if (!tag || strlen(tag) == 0) {
-            log_error(STORAGE_LOG, "Tag inválido recibido en READ");
-            return NULL;
-        }
-        char files_path[512];
-        snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
+//         // Crear buffer de respuesta con el tamaño solicitado
+//         void* buffer = malloc(size);
+//         if (!buffer) {
+//             log_error(STORAGE_LOG, "No se pudo reservar memoria para respuesta");
+//             free(block_buffer);
+//             free(tag_copy);
+//             return NULL;
+//         }
 
-        // Leer el MD5 asociado al tag
-        char tag_path[512];
-        snprintf(tag_path, sizeof(tag_path), "%s/%s.txt", files_path, tag);
+//         // Copiar datos desde el offset correcto
+//         memcpy(buffer, (char*)block_buffer + block_offset, size);
 
-        FILE* f_tag = fopen(tag_path, "r");
-        if (!f_tag) {
-            log_error(STORAGE_LOG, "No se encontró el tag '%s'", tag);
-            return NULL;
-        }
-
-        char md5_str[33];
-        if (!fgets(md5_str, sizeof(md5_str), f_tag)) {
-            fclose(f_tag);
-            log_error(STORAGE_LOG, "Error leyendo MD5 del tag '%s'", tag);
-            return NULL;
-        }
-        md5_str[strcspn(md5_str, "\n")] = 0; // eliminar salto de línea
-        fclose(f_tag);
-
-        // Abrir el archivo físico asociado al MD5
-        char data_path[512];
-        snprintf(data_path, sizeof(data_path), "%s/%s.bin", files_path, md5_str);
-
-        FILE* f = fopen(data_path, "rb");
-        if (!f) {
-            log_error(STORAGE_LOG, "No se encontró archivo de datos '%s'", data_path);
-            return NULL;
-        }
-
-        fseek(f, offset, SEEK_SET);
-        void* buffer = malloc(size);
-        if (!buffer) {
-            fclose(f);
-            log_error(STORAGE_LOG, "No se pudo reservar memoria para lectura");
-            return NULL;
-        }
-
-        size_t read = fread(buffer, 1, size, f);
-        fclose(f);
-
-        log_info(STORAGE_LOG, "Lectura de %zu bytes desde '%s' (MD5: %s)", read, tag, md5_str);
-        return buffer;
-    }   
+//         free(block_buffer);
+//         free(tag_copy);
+        
+//         log_info(STORAGE_LOG, "Lectura exitosa: %u bytes desde %s/%s", size, file_name, tag_name);
+//         return buffer;
+//     }
 
 
-    char* calcular_md5(const void* data, size_t size) {
-        // Usar crypto_md5() de commons (obligatorio según enunciado)
-        char* md5_str = string_from_format("%s", crypto_md5((void*)data, size));
-        return md5_str; // liberar luego con free()
-    }
+//     char* calcular_md5(const void* data, size_t size) {
+//         // Usar crypto_md5() de commons (obligatorio según enunciado)
+//         char* md5_str = string_from_format("%s", crypto_md5((void*)data, size));
+//         return md5_str; // liberar luego con free()
+//     }
 
-/*
-    Elimina un archivo File:Tag del sistema de archivos.
-    Elimina el archivo .txt que contiene el MD5 asociado al tag.
-*/
-void handle_delete_file_tag(const char* punto_montaje, const char* file_tag) {
-    if (!file_tag || strlen(file_tag) == 0) {
-        log_error(STORAGE_LOG, "File:Tag inválido recibido en DELETE");
-        return;
-    }
+// /*
+//     Elimina un archivo File:Tag del sistema de archivos.
+//     Elimina el archivo .txt que contiene el MD5 asociado al tag.
+// */
+// void handle_delete_file_tag(const char* punto_montaje, const char* file_tag) {
+//     if (!file_tag || strlen(file_tag) == 0) {
+//         log_error(STORAGE_LOG, "File:Tag inválido recibido en DELETE");
+//         return;
+//     }
     
-    char files_path[512];
-    snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
+//     char files_path[512];
+//     snprintf(files_path, sizeof(files_path), "%s/Files", punto_montaje);
     
-    // Construir ruta del archivo tag
-    char tag_path[512];
-    snprintf(tag_path, sizeof(tag_path), "%s/%s.txt", files_path, file_tag);
+//     // Construir ruta del archivo tag
+//     char tag_path[512];
+//     snprintf(tag_path, sizeof(tag_path), "%s/%s.txt", files_path, file_tag);
     
-    // Verificar si el archivo existe
-    if (access(tag_path, F_OK) != 0) {
-        log_warning(STORAGE_LOG, "El archivo '%s' no existe, no se puede eliminar", file_tag);
-        return;
-    }
+//     // Verificar si el archivo existe
+//     if (access(tag_path, F_OK) != 0) {
+//         log_warning(STORAGE_LOG, "El archivo '%s' no existe, no se puede eliminar", file_tag);
+//         return;
+//     }
     
-    // Eliminar el archivo
-    if (unlink(tag_path) == 0) {
-        log_info(STORAGE_LOG, "Archivo '%s' eliminado exitosamente", file_tag);
-    } else {
-        log_error(STORAGE_LOG, "Error al eliminar archivo '%s': %s", file_tag, strerror(errno));
-    }
-}
+//     // Eliminar el archivo
+//     if (unlink(tag_path) == 0) {
+//         log_info(STORAGE_LOG, "Archivo '%s' eliminado exitosamente", file_tag);
+//     } else {
+//         log_error(STORAGE_LOG, "Error al eliminar archivo '%s': %s", file_tag, strerror(errno));
+//     }
+// }
 
