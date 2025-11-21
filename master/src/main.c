@@ -519,7 +519,7 @@ void *handle_client_thread(void *arg)
                             t_metadata *m = metadata_create(LOG_CORE);
                             metadata_add(m, "QueryID", string_from_format("%u", finished_query_id));
                             metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Finaliza la Query %u en el Worker %u", m, finished_query_id, client->worker_id);
+                            logger_info(logger, "## Finaliza la Query en el Worker", m);
                             metadata_clear(m);
                         }
 
