@@ -284,6 +284,8 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     
     // Para cada bloque lógico, aplicar deduplicación
     int num_blocks = list_size(metadata->blocks);
+    int bloques_deduplicados = 0;
+    int bloques_nuevos = 0;
     
     for (int i = 0; i < num_blocks; i++) {
         uint32_t* physical_block_ptr = list_get(metadata->blocks, i);
@@ -309,9 +311,10 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
         
         if (existing_block >= 0 && (uint32_t)existing_block != current_physical_block) {
             // Deduplicación: reapuntar al bloque existente
-            log_info(ctx->logger, "Deduplicación: bloque lógico %d reapuntado de físico %u a %u (hash: %s)",
-                     i, current_physical_block, existing_block, hash);
+            log_info(ctx->logger, "DEDUPLICACIÓN: bloque lógico %d reapuntado de físico %u a %u (hash: %s)", i, current_physical_block, existing_block, hash);
             
+            bloques_deduplicados++;
+
             // Eliminar hard link actual
             remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, ctx->logger);
             
@@ -328,14 +331,19 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
             
             struct stat st;
             if (stat(old_block_path, &st) == 0 && st.st_nlink == 1) {
-                bitmap_set_block_free(ctx->bitmap, current_physical_block);
-                log_info(ctx->logger, "Bloque físico %u liberado tras deduplicación", current_physical_block);
+                // Liberar bloque duplicado
+                if (liberar_bloque(ctx->bitmap, current_physical_block)) {
+                    log_info(ctx->logger, "Bloque físico %u liberado tras deduplicación", current_physical_block);
+                } else {
+                    log_warning(ctx->logger, "Error al liberar bloque físico %u tras deduplicación", current_physical_block);
+                }
             }
             
         } else if (existing_block < 0) {
             // No existe, agregar al índice
             hash_index_add_entry(ctx->hash_index, hash, current_physical_block);
             log_trace(ctx->logger, "Hash %s agregado al índice (bloque %u)", hash, current_physical_block);
+            bloques_nuevos++;
         }
         
         free(hash);
@@ -350,8 +358,15 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     bitmap_sync_to_disk(ctx->bitmap);
     hash_index_sync_to_disk(ctx->hash_index);
     
+    // Mostrar estadísticas de deduplicación
     log_info(ctx->logger, "COMMIT exitoso: %s/%s ahora está COMMITED", file_name, tag_name);
+    log_info(ctx->logger, "Estadísticas: %d bloques deduplicados, %d bloques nuevos de %d totales", bloques_deduplicados, bloques_nuevos, num_blocks);
     
+    if (bloques_deduplicados > 0) {
+        float porcentaje = (float)bloques_deduplicados / num_blocks * 100.0f;
+        log_info(ctx->logger, "Deduplicación: %.1f%% de espacio ahorrado", porcentaje);
+    }
+
     metadata_destroy(metadata);
     return true;
 }
@@ -534,8 +549,11 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
         struct stat st;
         if (stat(block_path, &st) == 0 && st.st_nlink == 1) {
             // Solo queda el archivo físico original, liberar
-            bitmap_set_block_free(ctx->bitmap, physical_block);
-            log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
+            if (liberar_bloque(ctx->bitmap, physical_block)) {
+                log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
+            } else {
+                log_warning(ctx->logger, "Error al liberar bloque físico %u", physical_block);
+            }
         }
     }
     
