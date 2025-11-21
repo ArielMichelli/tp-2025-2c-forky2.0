@@ -508,20 +508,33 @@ void *handle_client_thread(void *arg)
                 // protocol_recv_worker_query_finished() consume el opcode internamente
                 if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
                 {
-                    log_info(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
+                    log_info(logger, "[MASTER] Worker %u notifica finalización de query (query_id recibido=%u, ignorado)", 
+                             client->worker_id, finished_query_id);
                     
-                    // Buscar la session correspondiente
+                    // Buscar la session por el socket del worker (no por query_id)
                     t_query_session *finished_session = NULL;
 
                     if (args->query_sessions && args->query_sessions_mutex)
                     {
                         pthread_mutex_lock(args->query_sessions_mutex);
-                        for (int i = 0; i < list_size(args->query_sessions); i++)
+                        
+                        // Log de diagnóstico: ver qué sessions existen
+                        int session_count = list_size(args->query_sessions);
+                        log_info(logger, "[MASTER] Buscando query activa en Worker socket %d (total: %d sessions)", 
+                                 client->socket_conn, session_count);
+                        
+                        for (int i = 0; i < session_count; i++)
                         {
                             t_query_session *sess = list_get(args->query_sessions, i);
-                            if (sess->query_id == finished_query_id)
+                            log_info(logger, "[MASTER] Session[%d]: query_id=%u is_active=%d worker_socket=%d", 
+                                     i, sess->query_id, sess->is_active, sess->worker_socket);
+                            
+                            // Buscar por socket Y que esté activa
+                            if (sess->worker_socket == client->socket_conn && sess->is_active)
                             {
                                 finished_session = sess;
+                                log_info(logger, "[MASTER] ✓ Encontrada Query %u ejecutándose en Worker %u", 
+                                         sess->query_id, client->worker_id);
                                 break;
                             }
                         }
@@ -565,12 +578,13 @@ void *handle_client_thread(void *arg)
                             pthread_mutex_lock(args->query_sessions_mutex);
                             finished_session->is_active = false;
                             pthread_mutex_unlock(args->query_sessions_mutex);
-                            log_info(logger, "[MASTER] Query %u marcada como inactiva", finished_query_id);
+                            log_info(logger, "[MASTER] Query %u marcada como inactiva", finished_session->query_id);
                         }
                     }
                     else
                     {
-                        log_error(logger, "[MASTER] ERROR: No se encontró la session para Query %u", finished_query_id);
+                        log_error(logger, "[MASTER] ERROR: No se encontró query activa para Worker %u (socket %d)", 
+                                  client->worker_id, client->socket_conn);
                     }
                 }
                 else
