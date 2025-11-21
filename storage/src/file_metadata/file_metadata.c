@@ -168,7 +168,7 @@ bool write_metadata(t_file_tag_metadata* metadata, t_log* logger) {
 }
 
 // Destruye el metadata
-void metadata_destroy(t_file_tag_metadata* metadata) {
+void file_metadata_destroy(t_file_tag_metadata* metadata) {
     if (!metadata) return;
     
     // Liberar la lista de bloques
@@ -212,9 +212,9 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    log_trace(logger, "Hard link creado: %s/%s bloque lógico %u -> bloque físico %u",
-              file_name, tag_name, logical_block_num, physical_block_num);
-    
+    // Log obligatorio
+    extern uint32_t current_query_id;
+    log_info(logger, "##%u - %s:%s Se agregó el hard link del bloque lógico %u al bloque físico %u", current_query_id++, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 
@@ -233,9 +233,9 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    log_trace(logger, "Hard link eliminado: %s/%s bloque lógico %u",
-              file_name, tag_name, logical_block_num);
-    
+    // Log obligatorio (sin número físico por simplicidad)
+    extern uint32_t current_query_id;
+    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u", current_query_id++, file_name, tag_name, logical_block_num);
     return true;
 }
 

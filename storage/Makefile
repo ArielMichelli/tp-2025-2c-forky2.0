@@ -78,7 +78,7 @@ clean:
 	-for dir in $(SHARED_LIBPATHS) $(STATIC_LIBPATHS); do $(MAKE) -C $$dir clean; done
 
 $(OUT): $(OBJS) | $(dir $(OUT))
-	$(call compile_out)
+	$(CC) $(CFLAGS) -o "$@" obj/main.o $(filter-out obj/main.o,$(OBJS)) $(IDIRS:%=-I%) $(LIBDIRS:%=-L%) $(RUNDIRS:%=-Wl,-rpath,%) $(LIBS:%=-l%)
 
 $(TEST): $(TEST_OBJS) $(DEPS) | $(dir $(TEST))
 	$(CC) $(CFLAGS) -o "$@" $^ $(IDIRS:%=-I%) $(LIBDIRS:%=-L%) $(RUNDIRS:%=-Wl,-rpath,%) $(LIBS:%=-l%) -lcspecs

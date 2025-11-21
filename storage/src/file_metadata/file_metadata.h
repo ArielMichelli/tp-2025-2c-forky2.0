@@ -74,7 +74,7 @@ bool write_metadata(t_file_tag_metadata* metadata, t_log* logger);
  * 
  * @param metadata Metadata a destruir
  */
-void metadata_destroy(t_file_tag_metadata* metadata);
+void file_metadata_destroy(t_file_tag_metadata* metadata);
 
 /**
  * Crea un hard link para un bloque lógico apuntando a un bloque físico.

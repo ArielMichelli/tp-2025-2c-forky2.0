@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 // Inicializa el hash index
 t_hash_index* hash_index_init(const char* punto_montaje, t_log* logger) {
@@ -19,15 +21,37 @@ t_hash_index* hash_index_init(const char* punto_montaje, t_log* logger) {
     index->index_path = malloc(512);
     snprintf(index->index_path, 512, "%s/blocks_hash_index.config", punto_montaje);
     
-    // Leer el archivo blocks_hash_index.config
-    FILE* f = fopen(index->index_path, "r");
-    if (!f) {
-        log_error(logger, "Error al abrir blocks_hash_index.config: %s", strerror(errno));
-        free(index->index_path);
-        dictionary_destroy(index->hash_to_block);
-        free(index);
-        return NULL;
+    // Verificar que el directorio exista
+    char dir_path[512];
+    snprintf(dir_path, 512, "%s", punto_montaje);
+    struct stat st = {0};
+    if (stat(dir_path, &st) == -1) {
+        if (mkdir(dir_path, 0755) == -1) {
+            log_error(logger, "Error al crear directorio %s: %s", dir_path, strerror(errno));
+            free(index->index_path);
+            dictionary_destroy(index->hash_to_block);
+            free(index);
+            return NULL;
+        }
     }
+
+    // Leer/crear el archivo blocks_hash_index.config
+    FILE* f = fopen(index->index_path, "a+"); // a+ crea si no existe, lee si existe
+    if (!f) {
+        log_error(logger, "Error al abrir/crear blocks_hash_index.config: %s", strerror(errno));
+        // Intentar crear directamente
+        f = fopen(index->index_path, "w+");
+        if (!f) {
+            log_error(logger, "Error crítico: no se puede crear blocks_hash_index.config");
+            free(index->index_path);
+            dictionary_destroy(index->hash_to_block);
+            free(index);
+            return NULL;
+        }
+    }
+    
+    // Ir al inicio para leer
+    rewind(f);
     
     // Leer línea por línea: hash=blockXXXX
     char line[256];
