@@ -371,16 +371,21 @@ void *handle_client_thread(void *arg)
                     op_peek == OP_QUERY_READ_MESSAGE || 
                     op_peek == OP_WORKER_QUERY_FINISHED)
                 {
-                    log_info(logger, "[MASTER] Peek detectó mensaje válido del Worker %u (socket %d) - opcode=0x%02X", 
+                    log_info(logger, "[MASTER] ✓ Peek detectó mensaje VÁLIDO del Worker %u (socket %d) - opcode=0x%02X", 
                              client->worker_id, client->socket_conn, op_peek);
                 }
                 else
                 {
                     // Opcode no reconocido - puede ser basura o tráfico de otro módulo
                     // NO consumir, simplemente ignorar en este ciclo
-                    log_info(logger, "[MASTER] Peek detectó opcode no reconocido del Worker %u - opcode=0x%02X (ignorando)", 
-                                client->worker_id, op_peek);
+                    log_debug(logger, "[MASTER] Peek detectó opcode no reconocido del Worker %u (socket %d) - opcode=0x%02X", 
+                                client->worker_id, client->socket_conn, op_peek);
                 }
+            }
+            else if (peek_res < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+            {
+                log_debug(logger, "[MASTER] Error en peek del Worker %u (socket %d): %s", 
+                          client->worker_id, client->socket_conn, strerror(errno));
             }
 
             if (peek_res > 0 && op_peek == OP_MASTER_QUERY_COMPLETE)
