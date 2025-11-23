@@ -329,7 +329,7 @@ void *handle_client_thread(void *arg)
             }
 
             // Enviar ACK al Worker
-            if (protocol_send_worker_register_ack(client->socket_conn, worker_id) == 0)
+            if (protocol_send_worker_register_ack(client->socket_conn, worker_id) >= 0)
             {
                 // Log obligatorio: Conexión de Worker
                 t_metadata *m = metadata_create(LOG_CORE);
