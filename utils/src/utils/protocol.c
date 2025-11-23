@@ -190,12 +190,14 @@ int protocol_send_worker_register_ack(int fd, uint32_t worker_id) {
     return 0;
 }
 
-int protocol_send_master_path(int fd, const char* path, uint32_t pc) {
+int protocol_send_master_path(int fd, uint32_t query_id, const char* path, uint32_t pc) {
     uint8_t op = OP_MASTER_SEND_PATH;
     uint32_t len = htonl(strlen(path) + 1); // incluir terminador
     uint32_t pc_net = htonl(pc);
+    uint32_t qid_net = htonl(query_id);
 
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1; 
     if (send(fd, &len, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, path, strlen(path) + 1, MSG_NOSIGNAL) <= 0) return -1; // +1
     if (send(fd, &pc_net, 4, MSG_NOSIGNAL) <= 0) return -1;
@@ -203,16 +205,21 @@ int protocol_send_master_path(int fd, const char* path, uint32_t pc) {
     return 0;
 }
 
-int protocol_recv_master_path(int fd, char** out_path, uint32_t* out_pc) {
-    if (!out_path || !out_pc) return -1;
+int protocol_recv_master_path(int fd,uint32_t* out_query_id, char** out_path, uint32_t* out_pc) {
+    if (!out_query_id || !out_path || !out_pc) return -1;
 
     uint8_t  op = 0;
+    uint32_t qid_net = 0;
     uint32_t len_net = 0;
     uint32_t pc_net  = 0;
 
     // opcode
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_MASTER_SEND_PATH) return -1;
+
+     // query_id
+    if (recv(fd, &qid_net, 4, MSG_WAITALL) <= 0) return -1;
+    *out_query_id = ntohl(qid_net);
 
     // longitud del path
     if (recv(fd, &len_net, 4, 0) <= 0) return -1;

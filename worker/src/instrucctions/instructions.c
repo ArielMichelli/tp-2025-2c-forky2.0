@@ -6,7 +6,10 @@
 static t_inst_tipo identificar_instruccion(const char *linea);
 static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_log *logger);
 
-void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *logger, t_config_worker *config, char *id_worker)
+void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
+                    int storage_fd, int master_fd,
+                    t_log *logger, t_config_worker *config,
+                    uint32_t id_worker)
 {
     // Lectura del script
     char **instrucciones = leer_script(config->path_scripts, path);
@@ -16,20 +19,18 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         return;
     }
 
-    uint32_t query_id = (uint32_t)atoi(id_worker);
-    current_query_id = query_id;  // Setear query_id global para logs de memoria
+    // Setear query_id global para logs de memoria
+    current_query_id = query_id;
 
-    // Ejecución secuencial: comenzar desde el PC guardado (puede ser 0 para nueva query o > 0 para reanudación)
-    for (int i = *pc; instrucciones[i]; ++i)
+    // Ejecución secuencial: comenzar desde el PC guardado
+    for (uint32_t i = *pc; instrucciones[i]; ++i)
     {
         *pc = i;
 
         // Antes de ejecutar, revisar si Master solicita desalojo
         if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
         {
-            // FLUSH implícito: Persistir todas las páginas modificadas antes del desalojo
             flush_all_modified_pages(logger, storage_fd);
-            
             log_info(logger, "\x1b[35m## Query %u: Desalojada por pedido del Master\x1b[0m", query_id);
             break;
         }
@@ -37,17 +38,18 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
         t_inst_tipo tipo = identificar_instruccion(instrucciones[i]);
 
         const char *nombre =
-            tipo == INST_CREATE ? "CREATE" : tipo == INST_TRUNCATE ? "TRUNCATE"
-                                         : tipo == INST_WRITE      ? "WRITE"
-                                         : tipo == INST_FLUSH      ? "FLUSH"
-                                         : tipo == INST_COMMIT     ? "COMMIT"
-                                         : tipo == INST_READ       ? "READ"
-                                         : tipo == INST_TAG        ? "TAG"
-                                         : tipo == INST_DELETE     ? "DELETE"
-                                         : tipo == INST_END        ? "END"
-                                                                   : "UNKNOWN";
+            tipo == INST_CREATE   ? "CREATE"   :
+            tipo == INST_TRUNCATE ? "TRUNCATE" :
+            tipo == INST_WRITE    ? "WRITE"    :
+            tipo == INST_FLUSH    ? "FLUSH"    :
+            tipo == INST_COMMIT   ? "COMMIT"   :
+            tipo == INST_READ     ? "READ"     :
+            tipo == INST_TAG      ? "TAG"      :
+            tipo == INST_DELETE   ? "DELETE"   :
+            tipo == INST_END      ? "END"      : "UNKNOWN";
 
-        log_info(logger, "\x1b[35m## Query %u: FETCH - Program Counter: %d - %s\x1b[0m", query_id, i, instrucciones[i]);
+        log_info(logger, "\x1b[35m## Query %u: FETCH - Program Counter: %u - %s\x1b[0m",
+                 query_id, i, instrucciones[i]);
 
         switch (tipo)
         {
@@ -76,42 +78,40 @@ void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *l
             execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, instrucciones[i]);
-            
-            // Notificar al Master que la query terminó
+            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+                     query_id, instrucciones[i]);
+
             log_debug(logger, "=================================================================");
             log_debug(logger, "## Query %u: EJECUCIÓN FINALIZADA EXITOSAMENTE", query_id);
             log_debug(logger, "=================================================================");
-            
-            log_info(logger, "[WORKER] Enviando OP_WORKER_QUERY_FINISHED (0x%02X) al Master por socket %d, query_id=%u", 
+
+            log_info(logger, "[WORKER] Enviando OP_WORKER_QUERY_FINISHED (0x%02X) al Master por socket %d, query_id=%u",
                      OP_WORKER_QUERY_FINISHED, master_fd, query_id);
-            
+
             if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
                 log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
             } else {
                 log_info(logger, "[WORKER] Query %u finalizada - Notificación enviada al Master", query_id);
             }
-            
-            // Salir del loop de ejecución
+
             goto query_finished;
-            
         default:
-            log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%d texto=%s", i, instrucciones[i]);
+            log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%u texto=%s",
+                        i, instrucciones[i]);
             break;
         }
 
-        // Log obligatorio de instrucción realizada (excepto END que ya tiene su log)
         if (tipo != INST_END && tipo != INST_UNK) {
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m", query_id, nombre);
+            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+                     query_id, nombre);
         }
     }
 
 query_finished:
-
-    // Limpieza
     free(instrucciones[0]);
     free(instrucciones);
 }
+
 
 // Revisión periódica de desalojo
 static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_log *logger)

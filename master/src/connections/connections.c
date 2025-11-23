@@ -114,39 +114,44 @@ void* check_connections_thread(void* arg) {
                     
                     // Log de desconexión de Worker
                     t_metadata* m = metadata_create(LOG_CORE);
-                    metadata_add(m, "WorkerID", string_from_format("%u", cliente->worker_id));
+
                     if (affected_query) {
-                        metadata_add(m, "QueryID", string_from_format("%u", affected_query->query_id));
+                        logger_info(
+                            logger,
+                            string_from_format(
+                                "## Se desconecta el Worker %u - Se finaliza la Query %u - Cantidad total de Workers: %d",
+                                cliente->worker_id,
+                                affected_query->query_id,
+                                current_worker_count
+                            ),
+                            m
+                        );
+                         protocol_send_query_result(affected_query->querycontrol_socket, affected_query->query_id, "ERROR");
+                                pthread_mutex_lock(query_sessions_mutex);
+                                for (int j = 0; j < list_size(query_sessions); j++) {
+                                        t_query_session *sess = list_get(query_sessions, j);
+                                        if (sess == affected_query) {
+                                            list_remove(query_sessions, j);
+                                            free_query_session(sess);
+                                            break;
+                                        }
+                                    }
+                                pthread_mutex_unlock(query_sessions_mutex);
+                    } else {
+                        logger_info(
+                            logger,
+                            string_from_format(
+                                "## Se desconecta el Worker %u - Cantidad total de Workers: %d",
+                                cliente->worker_id,
+                                current_worker_count
+                            ),
+                            m
+                        );
                     }
-                    metadata_add(m, "Cantidad", string_from_format("%d", current_worker_count));
-                    logger_info(logger, "## Se desconecta el Worker", m);
                     metadata_clear(m);
-                    
-                    // Si había una query activa, notificar error al QueryControl
-                    if (affected_query) {
-                        char* error_msg = string_from_format("ERROR: Worker %u se desconectó durante la ejecución de la query", cliente->worker_id);
-                        if (protocol_send_query_result(affected_query->querycontrol_socket, 
-                                                      affected_query->query_id, 
-                                                      error_msg) < 0) {
-                            t_metadata* m_err = metadata_create(LOG_CORE);
-                            metadata_add(m_err, "QueryID", string_from_format("%u", affected_query->query_id));
-                            logger_error(logger, "Fallo al enviar error de desconexión al QueryControl", m_err);
-                            metadata_clear(m_err);
-                        }
-                        free(error_msg);
-                        
-                        // Marcar query como inactiva y volver a READY
-                        // El PC queda preservado (0 si nunca ejecutó, o último PC conocido)
-                        if (query_sessions && query_sessions_mutex) {
-                            pthread_mutex_lock(query_sessions_mutex);
-                            affected_query->is_active = false;
-                            affected_query->worker_socket = -1;
-                            affected_query->ready_since = time(NULL); // Actualizar timestamp para aging
-                            pthread_mutex_unlock(query_sessions_mutex);
-                        }
-                    }
-                }
-                
+            
+            }    
+                           
                 close(cliente->socket_conn);
                 list_remove(clientes, i);
                 free(cliente);

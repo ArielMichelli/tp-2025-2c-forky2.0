@@ -19,8 +19,7 @@ typedef enum {
     INST_END,
     INST_UNK
 } t_inst_tipo;
-
-void ejecutar_tarea(char *path, int *pc, int storage_fd, int master_fd, t_log *logger, t_config_worker *config, char* id_worker);
+void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc, int storage_fd, int master_fd,t_log *logger, t_config_worker *config,uint32_t id_worker);
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
 void execute_create(const char *instruccion, t_log *logger, int storage_fd);
 void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
