@@ -382,7 +382,7 @@ void *handle_client_thread(void *arg)
             if (peek_res > 0)
             {
                 if (op_peek == OP_MASTER_QUERY_COMPLETE || 
-                    op_peek == OP_QUERY_READ_MESSAGE || 
+                    op_peek == OP_WORKER_READ_RESULT || 
                     op_peek == OP_WORKER_QUERY_FINISHED)
                 {
                     log_info(logger, "[MASTER] ✓ Peek detectó mensaje VÁLIDO del Worker %u (socket %d) - opcode=0x%02X", 
@@ -487,13 +487,15 @@ void *handle_client_thread(void *arg)
                         free(result);
                 }
             }
-            else if (peek_res > 0 && op_peek == OP_QUERY_READ_MESSAGE)
+            else if (peek_res > 0 && op_peek == OP_WORKER_READ_RESULT)
             {
-                // Worker envía mensaje de lectura intermedio
+                // Worker envía resultado de lectura (READ)
                 uint32_t query_id = 0;
+                char *file_tag = NULL;
                 char *read_data = NULL;
+                uint32_t data_size = 0;
 
-                if (protocol_recv_query_read_message(client->socket_conn, &query_id, &read_data) == 0)
+                if (protocol_recv_worker_read_result(client->socket_conn, &query_id, &file_tag, &read_data, &data_size) == 0)
                 {
                     // Buscar la session correspondiente
                     t_query_session *session = NULL;
@@ -513,11 +515,16 @@ void *handle_client_thread(void *arg)
                         pthread_mutex_unlock(args->query_sessions_mutex);
                     }
 
-                    if (session && read_data)
+                    if (session && read_data && file_tag)
                     {
+                        // Formatear mensaje: File:Tag|Contenido
+                        size_t message_len = strlen(file_tag) + 1 + data_size + 1;
+                        char *formatted_message = malloc(message_len);
+                        snprintf(formatted_message, message_len, "%s|%s", file_tag, read_data);
+                        
                         // Reenviar mensaje de lectura al QueryControl
                         if (protocol_send_query_read_message(session->querycontrol_socket,
-                                                            query_id, read_data) == 0)
+                                                            query_id, formatted_message) == 0)
                         {
                             // Log obligatorio: Envío de lectura a Query Control
                             t_metadata *m = metadata_create(LOG_CORE);
@@ -532,8 +539,12 @@ void *handle_client_thread(void *arg)
                             );
                             metadata_clear(m);
                         }
+                        
+                        free(formatted_message);
                     }
 
+                    if (file_tag)
+                        free(file_tag);
                     if (read_data)
                         free(read_data);
                 }
