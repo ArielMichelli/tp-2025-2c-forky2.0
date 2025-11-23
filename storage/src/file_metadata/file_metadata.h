@@ -98,7 +98,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
  * @param file_name Nombre del File
  * @param tag_name Nombre del Tag
  * @param logical_block_num Número de bloque lógico a eliminar
- * @param physical_block_num Número de bloque físico (para log obligatorio)
+ * @param physical_block_num Número de bloque físico (para logging)
  * @param logger Logger para mensajes
  * @return true si fue exitoso, false en caso contrario
  */

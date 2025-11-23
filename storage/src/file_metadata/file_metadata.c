@@ -233,7 +233,7 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    // Log obligatorio con bloque físico según enunciado
+    // Log obligatorio con bloque físico
     extern uint32_t current_query_id;
     log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u", 
              current_query_id++, file_name, tag_name, logical_block_num, physical_block_num);
