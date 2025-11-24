@@ -23,7 +23,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc, int storage_fd,
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
 void execute_create(const char *instruccion, t_log *logger, int storage_fd);
 void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
-void execute_write(const char *instruccion, t_log *logger);
+void execute_write(const char *instruccion, t_log *logger, int storage_fd);
 void execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd);
 void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
 void execute_commit(const char *instruccion, t_log *logger, int storage_fd);

@@ -61,7 +61,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             execute_truncate(instrucciones[i], logger, storage_fd);
             break;
         case INST_WRITE:
-            execute_write(instrucciones[i], logger);
+            execute_write(instrucciones[i], logger, storage_fd);
             break;
         case INST_READ:
             execute_read(instrucciones[i], logger, storage_fd, master_fd);
