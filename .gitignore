@@ -60,3 +60,4 @@ Module.symvers
 Mkfile.old
 dkms.conf
 *.dat
+physical_blocks/
