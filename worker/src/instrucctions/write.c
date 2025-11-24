@@ -72,7 +72,7 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     }
 
     // Leer la página completa desde memoria del Worker
-    if (memoria_leer_pagina_completa(file_tag_original, pagina, datos_pagina) != 0) {
+    if (memoria_leer_pagina(file_tag_original, pagina, 0, datos_pagina, memoria_worker->tamanio_pagina) != 0) {
         log_error(logger, "[WRITE] [WORKER] Error leyendo página %u para envío", pagina);
         free(datos_pagina);
         return;
