@@ -46,7 +46,7 @@ int main(int argc, char *argv[])
     /*
     Me intento conectar al modulo de master y espero su respuesta
     */
-    log_info(logger, "[SYSTEM] Inicialización del módulo completada.");
+    log_debug(logger, "[✓] Inicialización del módulo completada.");
 
     /*
     Me intento conectar al master por medio del puerto de la configuración, si este no existe, cierro el programa
@@ -99,7 +99,7 @@ int main(int argc, char *argv[])
         log_destroy(logger);
         return EXIT_FAILURE;
     }
-    log_info(logger, "[SOCKET] Master confirmó la recepción de la query. id=%d", query_id);
+    log_debug(logger, "[✓] Master confirmó la recepción de la query. id=%d", query_id);
     // Espero respuestas del modulo master
 
     char *motivo_final = NULL;
@@ -114,6 +114,7 @@ int main(int argc, char *argv[])
 
     // Me desconecto del modulo master
     disconnect_master_server(logger, master_conn);
+    log_warning(logger, "[!] Query finalizada. Desconexión del módulo Master.");
     log_destroy(logger);
     return EXIT_SUCCESS;
 }

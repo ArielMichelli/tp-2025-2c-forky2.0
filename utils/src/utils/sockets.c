@@ -51,20 +51,20 @@ int create_connection(t_log *logger, char *port, char *ip)
 
     if (connect(socket_cliente, serverinfo->ai_addr, serverinfo->ai_addrlen) == -1)
     {
-        log_error(logger, "[SOCKET] No se pudo conectar al servidor. %shost=%s%s %sprt=%s%s",
-                  COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-                  COLOR_LIGHT_GRAY, COLOR_RESET, port);
+        // log_error(logger, "[SOCKET] No se pudo conectar al servidor. %shost=%s%s %sprt=%s%s",
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, port);
         close(socket_cliente);
         freeaddrinfo(serverinfo);
         return -1;
     }
 
     freeaddrinfo(serverinfo);
-    log_info(logger, "[SOCKET] Módulo %sConectado exitosamente!%s. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
-             COLOR_DEBUG, COLOR_RESET,
-             COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-             COLOR_LIGHT_GRAY, COLOR_RESET, port,
-             COLOR_LIGHT_GRAY, COLOR_RESET, socket_cliente, COLOR_RESET);
+    // log_info(logger, "[SOCKET] Módulo %sConectado exitosamente!%s. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
+    //          COLOR_DEBUG, COLOR_RESET,
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, port,
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, socket_cliente, COLOR_RESET);
 
     return socket_cliente;
 }
@@ -77,8 +77,8 @@ void destroy_connection(t_log *logger, int *socket_fd)
         return;
     }
 
-    log_warning(logger, "[SOCKET] La conexión fue cerrada exitosamente!. %ssocket=%s%d%s",
-                COLOR_LIGHT_GRAY, COLOR_RESET, *socket_fd, COLOR_RESET);
+    // log_warning(logger, "[SOCKET] La conexión fue cerrada exitosamente!. %ssocket=%s%d%s",
+    //             COLOR_LIGHT_GRAY, COLOR_RESET, *socket_fd, COLOR_RESET);
     close(*socket_fd);
     *socket_fd = -1;
 }
@@ -103,12 +103,12 @@ int listen_server(t_log *logger, int connection, char *module)
     int client = wait_custommer(logger, connection);
     if (client != -1)
     {
-        log_info(logger, "[SOCKET] Módulo '%s'. %sConectado exitosamente!%s %scliente=%s%d%s.",
-                 module, COLOR_DEBUG, COLOR_RESET,COLOR_LIGHT_GRAY, COLOR_RESET, client, COLOR_RESET);
+        // log_info(logger, "[SOCKET] Módulo '%s'. %sConectado exitosamente!%s %scliente=%s%d%s.",
+        //          module, COLOR_DEBUG, COLOR_RESET,COLOR_LIGHT_GRAY, COLOR_RESET, client, COLOR_RESET);
     }
     else
     {
-        log_warning(logger, "[SOCKET] No se pudo establecer conexión con el módulo '%s'.", module);
+        // log_warning(logger, "[SOCKET] No se pudo establecer conexión con el módulo '%s'.", module);
     }
     return client;
 }
@@ -163,9 +163,9 @@ int start_server(t_log *logger, char *ip, char *puerto)
 
     if (!conectado)
     {
-        log_error(logger, "[SOCKET] No se pudo enlazar el socket a ninguna dirección para %shost=%s%s %sprt=%s%s",
-                  COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-                  COLOR_LIGHT_GRAY, COLOR_RESET, puerto);
+        // log_error(logger, "[SOCKET] No se pudo enlazar el socket a ninguna dirección para %shost=%s%s %sprt=%s%s",
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, puerto);
         freeaddrinfo(servinfo);
         return -1;
     }
