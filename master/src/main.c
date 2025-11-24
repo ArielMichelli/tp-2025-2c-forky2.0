@@ -487,7 +487,11 @@ void *handle_client_thread(void *arg)
                         free(result);
                 }
             }
-            else if (peek_res > 0 && op_peek == OP_WORKER_READ_RESULT)
+            
+            // Re-peek para procesar otro mensaje si está disponible
+            peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
+            
+            if (peek_res > 0 && op_peek == OP_WORKER_READ_RESULT)
             {
                 // Worker envía resultado de lectura (READ)
                 uint32_t query_id = 0;
@@ -549,9 +553,12 @@ void *handle_client_thread(void *arg)
                         free(read_data);
                 }
             }
+            
+            // Re-peek para procesar otro mensaje si está disponible
+            peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
 
             // Worker notifica que finalizó exitosamente una query (END)
-            else if (peek_res > 0 && op_peek == OP_WORKER_QUERY_FINISHED)
+            if (peek_res > 0 && op_peek == OP_WORKER_QUERY_FINISHED)
             {
                 uint32_t finished_query_id = 0;
                 
@@ -1004,17 +1011,49 @@ void *scheduler_priority_thread(void *arg)
         // Si hay worker disponible, asignar la query prioritaria
         if (available_worker)
         {
-            // Asignar query al worker con PC (puede ser 0 si es nueva, o > 0 si fue desalojada)
-            if (protocol_send_master_path(available_worker->socket_conn,
-                                          highest_priority_query->query_id,
-                                          highest_priority_query->query_path,
-                                          highest_priority_query->pc) == 0)
+            // CRÍTICO: Revalidar que highest_priority_query sigue siendo válida
+            pthread_mutex_lock(query_sessions_mutex);
+            
+            // Verificar que la query todavía existe en la lista y sigue READY
+            bool query_still_valid = false;
+            for (int i = 0; i < list_size(query_sessions); i++)
             {
-                // Marcar query como activa
-                pthread_mutex_lock(query_sessions_mutex);
-                highest_priority_query->is_active = true;
-                highest_priority_query->worker_socket = available_worker->socket_conn;
+                t_query_session *sess = list_get(query_sessions, i);
+                if (sess == highest_priority_query && !sess->is_active)
+                {
+                    query_still_valid = true;
+                    break;
+                }
+            }
+            
+            if (!query_still_valid)
+            {
+                // La query fue eliminada o ya está activa, liberar worker y continuar
                 pthread_mutex_unlock(query_sessions_mutex);
+                pthread_mutex_lock(workers_list_mutex);
+                available_worker->is_busy = false;
+                pthread_mutex_unlock(workers_list_mutex);
+                continue;
+            }
+            
+            // Query válida, marcarla como activa ANTES de enviar
+            highest_priority_query->is_active = true;
+            highest_priority_query->worker_socket = available_worker->socket_conn;
+            
+            // Copiar datos necesarios mientras tenemos el mutex
+            uint32_t query_id = highest_priority_query->query_id;
+            uint32_t priority = highest_priority_query->priority;
+            uint32_t pc = highest_priority_query->pc;
+            char *query_path_copy = strdup(highest_priority_query->query_path);
+            
+            pthread_mutex_unlock(query_sessions_mutex);
+            
+            // Ahora enviar sin mutex (protocolo puede ser lento)
+            if (protocol_send_master_path(available_worker->socket_conn,
+                                          query_id,
+                                          query_path_copy,
+                                          pc) == 0)
+            {
 
                 // Log obligatorio: Asignación de query
                 t_metadata *m = metadata_create(LOG_CORE);
@@ -1022,8 +1061,8 @@ void *scheduler_priority_thread(void *arg)
                         logger,
                         string_from_format(
                             "## Se envía la Query %u con prioridad %u al Worker %u",
-                            highest_priority_query->query_id,
-                            highest_priority_query->priority,
+                            query_id,
+                            priority,
                             available_worker->worker_id
                         ),
                         m
@@ -1032,11 +1071,31 @@ void *scheduler_priority_thread(void *arg)
             }
             else
             {
-                // Si falla el envío, liberar el worker
+                // Si falla el envío, revertir estado y liberar el worker
+                pthread_mutex_lock(query_sessions_mutex);
+                
+                // Revalidar que la query sigue existiendo antes de modificarla
+                bool query_exists = false;
+                for (int i = 0; i < list_size(query_sessions); i++)
+                {
+                    t_query_session *sess = list_get(query_sessions, i);
+                    if (sess == highest_priority_query)
+                    {
+                        sess->is_active = false;
+                        sess->worker_socket = -1;
+                        query_exists = true;
+                        break;
+                    }
+                }
+                
+                pthread_mutex_unlock(query_sessions_mutex);
+                
                 pthread_mutex_lock(workers_list_mutex);
                 available_worker->is_busy = false;
                 pthread_mutex_unlock(workers_list_mutex);
             }
+            
+            free(query_path_copy);
         }
     }
 

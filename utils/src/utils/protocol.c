@@ -295,15 +295,8 @@ int protocol_send_query_read_message(int fd, uint32_t query_id, const char* read
 
 // QueryControl <- Master: Recibir mensaje de lectura intermedio
 int protocol_recv_query_read_message(int fd, uint32_t* out_query_id, char** out_read_data) {
-    uint8_t op = 0;
-    
-    if (recv(fd, &op, sizeof(uint8_t), MSG_WAITALL) != sizeof(uint8_t)) {
-        return -1; 
-    }
-    
-    if (op != OP_QUERY_READ_MESSAGE) {
-        return -1;
-    }
+    // NOTA: El opcode ya fue leído por el caller (listen_to_master)
+    // NO leer el opcode aquí para evitar desincronización
     
     uint32_t id_net;
     if (recv(fd, &id_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t)) {

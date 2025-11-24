@@ -12,8 +12,8 @@ NC='\033[0m' # No Color
 
 # Parámetros por defecto para Query Control
 CONFIG_FILE="query.config"
-QUERY_FILE="query_instrucciones2.txt"
-PRIORIDAD="10"
+QUERY_FILE="FIFO_3"
+PRIORIDAD="5"
 
 # Directorio del módulo Query Control
 QUERY_CONTROL_DIR="/home/utnso/tp-2025-2c-Forky-2.0/query_control"
