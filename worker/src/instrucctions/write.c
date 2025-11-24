@@ -62,9 +62,6 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
         return;
     }
 
-<<<<<<< HEAD
-    log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos en memoria", len);
-=======
     // Persistir página modificada al Storage
 
     // Obtener datos completos de la página desde memoria
@@ -90,7 +87,6 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
 
     free(datos_pagina);
     log_info(logger, "[WRITE] [WORKER] Escritura completada correctamente — %u bytes escritos y persistidos", len);
->>>>>>> fix/storage-stage
 }
 
 static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger)
