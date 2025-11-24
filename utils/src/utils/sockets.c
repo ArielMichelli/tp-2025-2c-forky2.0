@@ -14,13 +14,13 @@ int create_connection(t_log *logger, char *port, char *ip)
 {
     if (!ip || strlen(ip) == 0)
     {
-        log_error(logger, " (SCKT): Fallo al crear conexión: IP es nula o vacía.");
+        // log_error(logger, " (SCKT): Fallo al crear conexión: IP es nula o vacía.");
         return -1;
     }
 
     if (!port || strlen(port) == 0)
     {
-        log_error(logger, " (SCKT): Fallo al crear conexión: Puerto es nulo o vacío.");
+        // log_error(logger, " (SCKT): Fallo al crear conexión: Puerto es nulo o vacío.");
         return -1;
     }
 
@@ -32,19 +32,19 @@ int create_connection(t_log *logger, char *port, char *ip)
     int resultado = getaddrinfo(ip, port, &hints, &serverinfo);
     if (resultado != 0)
     {
-        log_error(logger, " (SCKT): Fallo en getaddrinfo para %shost=%s%s %sprt=%s%s: %s",
-                  COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-                  COLOR_LIGHT_GRAY, COLOR_RESET, port,
-                  gai_strerror(resultado));
+        // log_error(logger, " (SCKT): Fallo en getaddrinfo para %shost=%s%s %sprt=%s%s: %s",
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, port,
+        //           gai_strerror(resultado));
         return -1;
     }
 
     int socket_cliente = socket(serverinfo->ai_family, serverinfo->ai_socktype, serverinfo->ai_protocol);
     if (socket_cliente == -1)
     {
-        log_error(logger, " (SCKT): Fallo al crear socket para %shost=%s%s %sprt=%s%s",
-                  COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-                  COLOR_LIGHT_GRAY, COLOR_RESET, port);
+        // log_error(logger, " (SCKT): Fallo al crear socket para %shost=%s%s %sprt=%s%s",
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+        //           COLOR_LIGHT_GRAY, COLOR_RESET, port);
         freeaddrinfo(serverinfo);
         return -1;
     }
@@ -181,10 +181,10 @@ int start_server(t_log *logger, char *ip, char *puerto)
         return -1;
     }
 
-    log_info(logger, "[SOCKET] Escuchando conexiones. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
-             COLOR_LIGHT_GRAY, COLOR_RESET, ip,
-             COLOR_LIGHT_GRAY, COLOR_RESET, puerto,
-             COLOR_LIGHT_GRAY, COLOR_RESET, socket_servidor, COLOR_RESET);
+    // log_info(logger, "[SOCKET] Escuchando conexiones. %shost=%s%s %sprt=%s%s %ssocket=%s%d%s",
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, ip,
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, puerto,
+    //          COLOR_LIGHT_GRAY, COLOR_RESET, socket_servidor, COLOR_RESET);
 
     freeaddrinfo(servinfo);
     return socket_servidor;

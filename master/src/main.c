@@ -12,7 +12,7 @@ int main(int argc, char *argv[])
     // Validar que se pase como máximo 1 parámetro opcional: [archivo_config]
     if (!valid_max_params(argc, TOTAL_ARGS))
     {
-        error_show("No se respeto el formato: ./bin/master [archivo_config]");
+        error_show("[[Abortar!]] No se respeto el formato: ./bin/master [archivo_config]");
         return EXIT_FAILURE;
     }
 
@@ -23,28 +23,19 @@ int main(int argc, char *argv[])
     t_config_master *config = cargar_configuracion(config_path);
     if (!config)
     {
-        error_show("La configuración fue NULA.");
+        error_show("[[Abortar!]]La configuración fue NULA.");
         return EXIT_FAILURE;
     }
 
     // Inicializar logger
     t_log *logger = logger_create("master.log", "master", log_level_from_string(config->log_level));
-    t_metadata *meta_core = metadata_create(LOG_CORE);
-
-    metadata_add(meta_core, "Planning", string_from_format("%s", config->algoritmo_planning));
-    metadata_add(meta_core, "tAging", string_from_format("%dms", config->tiempo_aging));
-    logger_info(logger, "Mod OK.", meta_core);
-    metadata_clear(meta_core);
+    log_debug(logger, "[✓] Módulo inicializado Ok. Cfg=%s", config_path);
 
     // Validar algoritmo de planificación
     if (strcmp(config->algoritmo_planning, "FIFO") != 0 && 
         strcmp(config->algoritmo_planning, "PRIORIDADES") != 0)
     {
-        t_metadata *meta_err = metadata_create(LOG_CORE);
-        metadata_add(meta_err, "Algoritmo_Invalido", string_from_format("%s", config->algoritmo_planning));
-        logger_error(logger, "## ALGORITMO_PLANIFICACION debe ser FIFO o PRIORIDADES", meta_err);
-        metadata_clear(meta_err);
-        log_error(logger, "Configuración inválida. Terminando ejecución.");
+        log_error(logger, "[x] Algoritmo de planificación inválido: %s. Debe ser FIFO o PRIORIDADES.", config->algoritmo_planning);
         return EXIT_FAILURE;
     }
 
@@ -52,7 +43,7 @@ int main(int argc, char *argv[])
     int server_socket = create_server(logger, config);
     if (server_socket < 0)
     {
-        log_error(logger, "No se pudo iniciar el servidor de query_controls.");
+        log_error(logger, "[x] No se pudo iniciar el servidor de query_controls.");
         return EXIT_FAILURE;
     }
 
@@ -84,7 +75,7 @@ int main(int argc, char *argv[])
     pthread_t scheduler_tid;
     t_scheduler_args *scheduler_args = malloc(sizeof(t_scheduler_args));
     if (!scheduler_args) {
-        log_error(logger, "Error de memoria al crear scheduler_args");
+        log_error(logger, "[x] Error de memoria al crear scheduler_args");
         return EXIT_FAILURE;
     }
     scheduler_args->logger = logger;
@@ -99,10 +90,8 @@ int main(int argc, char *argv[])
     {
         pthread_create(&scheduler_tid, NULL, scheduler_thread, scheduler_args);
         pthread_detach(scheduler_tid);
-        
-        t_metadata *meta_sched = metadata_create(LOG_CORE);
-        logger_info(logger, "## Scheduler FIFO lanzado", meta_sched);
-        metadata_clear(meta_sched);
+
+        log_info(logger, "[✓] Ejecutando las instrucciones con el planificador FIFO");
     }
     else if (strcmp(config->algoritmo_planning, "PRIORIDADES") == 0)
     {
@@ -127,9 +116,7 @@ int main(int argc, char *argv[])
         pthread_create(&aging_tid, NULL, aging_thread, aging_args);
         pthread_detach(aging_tid);
         
-        t_metadata *meta_sched = metadata_create(LOG_CORE);
-        logger_info(logger, "## Scheduler PRIORIDADES y Aging Thread lanzados", meta_sched);
-        metadata_clear(meta_sched);
+        log_info(logger, "[✓] Ejecutando las instrucciones con el planificador por PRIORIDADES");
     }
 
     while (true)
@@ -141,7 +128,7 @@ int main(int argc, char *argv[])
             pthread_t client_thread;
             t_client_handler_args *args = malloc(sizeof(t_client_handler_args));
             if (!args) {
-                log_error(logger, "Error de memoria al crear client_handler_args");
+                log_error(logger, "[x] Error de memoria al crear client_handler_args");
                 // El cliente quedará conectado pero sin thread handler
                 // En producción podríamos cerrar la conexión aquí
                 continue;
@@ -184,11 +171,7 @@ void *handle_client_thread(void *arg)
         return NULL;
     }
 
-    t_metadata *meta = metadata_create(LOG_SOCKET);
-    metadata_add(meta, "client_id", string_from_format("%d", client->client_id));
-    metadata_add(meta, "socket", string_from_format("%d", client->socket_conn));
-    logger_info(logger, "Iniciando hilo para cliente persistente.", meta);
-    metadata_clear(meta);
+    log_trace(logger, "[✓] Iniciando hilo para cliente persistente: %d", client->client_id);
 
     // Peek the first byte (opcode) to decide if this is a QueryControl submit or Worker register
     uint8_t op = 0;
@@ -214,10 +197,7 @@ void *handle_client_thread(void *arg)
             // Crear el t_query_session
             t_query_session *session = malloc(sizeof(t_query_session));
             if (!session) {
-                t_metadata *m = metadata_create(LOG_CORE);
-                metadata_add(m, "QueryID", string_from_format("%u", assigned_id));
-                logger_error(logger, "Error de memoria al crear query_session", m);
-                metadata_clear(m);
+                log_error(logger, "[x] Error de memoria al crear query_session para QueryID %u", assigned_id);
                 free(query_path);
                 free(args);
                 return NULL;
@@ -228,10 +208,7 @@ void *handle_client_thread(void *arg)
             session->worker_socket = -1;
             session->query_path = string_duplicate(query_path);
             if (!session->query_path) {
-                t_metadata *m = metadata_create(LOG_CORE);
-                metadata_add(m, "QueryID", string_from_format("%u", assigned_id));
-                logger_error(logger, "Error de memoria al duplicar query_path", m);
-                metadata_clear(m);
+                log_error(logger, "[x] Error de memoria al duplicar query_path para QueryID %u", assigned_id);
                 free(session);
                 free(query_path);
                 free(args);
@@ -254,10 +231,7 @@ void *handle_client_thread(void *arg)
             // Enviar confirmación al QueryControl
             if (protocol_send_query_confirm(client->socket_conn, assigned_id) < 0)
             {
-                t_metadata *m = metadata_create(LOG_CORE);
-                metadata_add(m, "QueryID", string_from_format("%u", assigned_id));
-                logger_error(logger, "Fallo al enviar confirmacion al QueryControl.", m);
-                metadata_clear(m);
+                log_error(logger, "[x] Fallo al enviar confirmación de QueryID %u al Query Control", assigned_id);
                 // Cleanup: remover session
                 if (args->query_sessions && args->query_sessions_mutex)
                 {
@@ -291,19 +265,16 @@ void *handle_client_thread(void *arg)
                 current_workers = *args->worker_count;
                 pthread_mutex_unlock(args->worker_count_mutex);
             }
-            logger_info(
+            log_info(
                 logger,
                 string_from_format(
-                    "## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d",
+                    "\x1b[35m## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d\x1b[0m",
                     session->query_path,
                     session->priority,
                     session->query_id,
                     current_workers
-                ),
-                m
-            );
+                ));
 
-            metadata_clear(m);
             free(query_path);
 
         }
@@ -333,16 +304,12 @@ void *handle_client_thread(void *arg)
             {
                 // Log obligatorio: Conexión de Worker
                 t_metadata *m = metadata_create(LOG_CORE);
-                logger_info(
+                log_info(
                     logger,
-                    string_from_format(
-                        "## Se conecta el Worker %u - Cantidad total de Workers: %d",
-                        worker_id,
-                        workers_after_increment
-                    ),
-                    m
+                    "\x1b[35m## Se conecta el Worker. <%u>. Cantidad total de Workers: %d\x1b[0m",
+                    worker_id,
+                    workers_after_increment
                 );
-                metadata_clear(m);
 
                 // Agregar worker a lista de workers idle (disponible para asignación)
                 t_worker_info *worker_info = malloc(sizeof(t_worker_info));
@@ -528,16 +495,12 @@ void *handle_client_thread(void *arg)
                         {
                             // Log obligatorio: Envío de lectura a Query Control
                             t_metadata *m = metadata_create(LOG_CORE);
-                            logger_info(
+                            log_info(
                                 logger,
-                                string_from_format(
-                                    "## Se envía un mensaje de lectura de la Query %u en el Worker %u al Query Control",
-                                    query_id,
-                                    client->worker_id
-                                ),
-                                m
+                                "\x1b[35m## Se envía un mensaje de lectura de la Query %u en el Worker %u al Query Control\x1b[0m",
+                                query_id,
+                                client->worker_id
                             );
-                            metadata_clear(m);
                         }
                         
                         free(formatted_message);
@@ -808,10 +771,7 @@ void *handle_client_thread(void *arg)
     }
 
 }
-    meta = metadata_create(LOG_SOCKET);
-    metadata_add(meta, "client_id", string_from_format("%d", client->client_id));
-    logger_warning(logger, "Cliente desconectado, finalizando hilo.", meta);
-    metadata_clear(meta);
+    log_trace(logger, "[✓] Finalizando hilo para cliente persistente: %d", client->client_id);
 
     free(args);
     return NULL;
@@ -856,16 +816,14 @@ void *scheduler_priority_thread(void *arg)
     {
         return NULL;
     }
-
+    
     t_log *logger = args->logger;
     t_list *query_sessions = args->query_sessions;
     pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
     t_list *workers_list = args->workers_list;
     pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
 
-    t_metadata *meta = metadata_create(LOG_CORE);
-    logger_info(logger, "## Scheduler PRIORIDADES iniciado", meta);
-    metadata_clear(meta);
+    log_info(logger, "[✓] Iniciando master con el algoritmo de PRIORIDADES");
 
     while (true)
     {
@@ -1017,18 +975,13 @@ void *scheduler_priority_thread(void *arg)
                 pthread_mutex_unlock(query_sessions_mutex);
 
                 // Log obligatorio: Asignación de query
-                t_metadata *m = metadata_create(LOG_CORE);
-                logger_info(
-                        logger,
-                        string_from_format(
-                            "## Se envía la Query %u con prioridad %u al Worker %u",
-                            highest_priority_query->query_id,
-                            highest_priority_query->priority,
-                            available_worker->worker_id
-                        ),
-                        m
-                    );
-                metadata_clear(m);
+                log_info(
+                    logger,
+                    "\x1b[35m## Se envía la Query %u con prioridad %u al Worker %u\x1b[0m",
+                    highest_priority_query->query_id,
+                    highest_priority_query->priority,
+                    available_worker->worker_id
+                );
             }
             else
             {
@@ -1150,10 +1103,6 @@ void *scheduler_thread(void *arg)
     t_list *workers_list = args->workers_list;
     pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
 
-    t_metadata *meta = metadata_create(LOG_CORE);
-    logger_info(logger, "## Scheduler FIFO iniciado", meta);
-    metadata_clear(meta);
-
     while (true)
     {
         usleep(100000); // 100ms - revisar cada 0.1 segundos
@@ -1213,18 +1162,13 @@ void *scheduler_thread(void *arg)
                     pthread_mutex_unlock(query_sessions_mutex);
 
                     // Log obligatorio: Asignación de query
-                    t_metadata *m = metadata_create(LOG_CORE);
-                    logger_info(
+                    log_info(
                         logger,
-                        string_from_format(
-                            "## Se envía la Query %u con prioridad %u al Worker %u",
-                             pending_query->query_id,
-                             pending_query->priority,
-                            available_worker->worker_id
-                        ),
-                        m
+                        "\x1b[35m## Se envía la Query %u con prioridad %u al Worker %u\x1b[0m",
+                        pending_query->query_id,
+                        pending_query->priority,
+                        available_worker->worker_id
                     );
-                    metadata_clear(m);
                 }
                 else
                 {
