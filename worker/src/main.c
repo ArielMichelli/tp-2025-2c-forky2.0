@@ -47,6 +47,7 @@ int main(int argc, char *argv[])
     }
 
     // Worker -> Storage: Handshake
+    // Convierto el id de worker a entero sin signo y se lo envio a Storage
     uint32_t worker_id = (uint32_t)atoi(id_worker);
     if (protocol_send_worker_handshake(storage_conn, worker_id) < 0)
     {
@@ -56,6 +57,7 @@ int main(int argc, char *argv[])
     }
 
     // Storage -> Worker: Handshake OK o Error
+    // Recibo el OK o error del Storage y si esta OK recibo el block_size
     uint32_t block_size = 0;
     int result = protocol_recv_storage_handshake_ok(storage_conn, &block_size);
 
@@ -84,8 +86,9 @@ int main(int argc, char *argv[])
         abort();
     }
 
-    log_info(logger, "[CORE] Memoria interna inicializada. tam=%dB página=%uB alg=%s retardo=%dms",
-             config->tam_memoria, block_size, config->algoritmo_reemplazo, config->retardo_memoria);
+    uint32_t cantidad_marcos = config->tam_memoria / block_size;
+    log_info(logger, "\x1b[32m[CORE] Memoria interna inicializada. tam=%dB página=%uB marcos=%u alg=%s retardo=%dms\x1b[32m",
+             config->tam_memoria, block_size, cantidad_marcos, config->algoritmo_reemplazo, config->retardo_memoria);
 
     // === Conexión al Master ===
     int worker_id_int = atoi(id_worker); // Convertir string a int
@@ -100,16 +103,17 @@ int main(int argc, char *argv[])
     // === Loop principal ===
     while (is_master_server_active(logger, master_conn))
     {
+        uint32_t query_id;
         char *received_path = NULL;
-        uint32_t pc = 0;
-        int result = protocol_recv_master_path(master_conn, &received_path, &pc);
+        uint32_t pc;
+        int result = protocol_recv_master_path(master_conn, &query_id, &received_path, &pc);
 
         if (result == 0)
         {
-            log_info(logger, "## Query %u: Se recibe la Query. El path de operaciones es: %s", pc, received_path);
+            log_info(logger, "\x1b[35m## Query %u: Se recibe la Query. El path de operaciones es: %s\x1b[0m",query_id, pc, received_path);
 
             // Ejecutar la tarea pasando Storage y Master
-            ejecutar_tarea(received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
+            ejecutar_tarea(query_id, received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
 
             free(received_path);
         }

@@ -281,10 +281,8 @@ void *handle_client_thread(void *arg)
             }
 
             // Logs obligatorios: Conexión de Query Control
-            t_metadata *mlog = metadata_create(LOG_CORE);
-            metadata_add(mlog, "QueryPath", string_from_format("%s", session->query_path));
-            metadata_add(mlog, "Prioridad", string_from_format("%u", session->priority));
-            metadata_add(mlog, "QueryID", string_from_format("%u", session->query_id));
+            t_metadata *m = metadata_create(LOG_CORE);
+
             // Nivel multiprocesamiento: cantidad de workers activos
             int current_workers = 0;
             if (args->worker_count && args->worker_count_mutex)
@@ -293,11 +291,21 @@ void *handle_client_thread(void *arg)
                 current_workers = *args->worker_count;
                 pthread_mutex_unlock(args->worker_count_mutex);
             }
-            metadata_add(mlog, "NivelMultiprocesamiento", string_from_format("%d", current_workers));
-            logger_info(logger, "## Se conecta un Query Control para ejecutar la Query", mlog);
-            metadata_clear(mlog);
+            logger_info(
+                logger,
+                string_from_format(
+                    "## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d",
+                    session->query_path,
+                    session->priority,
+                    session->query_id,
+                    current_workers
+                ),
+                m
+            );
 
+            metadata_clear(m);
             free(query_path);
+
         }
     }
     else if (peeked > 0 && op == OP_MASTER_WORKER_REGISTER)
@@ -321,13 +329,19 @@ void *handle_client_thread(void *arg)
             }
 
             // Enviar ACK al Worker
-            if (protocol_send_worker_register_ack(client->socket_conn, worker_id) == 0)
+            if (protocol_send_worker_register_ack(client->socket_conn, worker_id) >= 0)
             {
                 // Log obligatorio: Conexión de Worker
                 t_metadata *m = metadata_create(LOG_CORE);
-                metadata_add(m, "WorkerID", string_from_format("%u", worker_id));
-                metadata_add(m, "Cantidad", string_from_format("%d", workers_after_increment));
-                logger_info(logger, "## Se conecta el Worker", m);
+                logger_info(
+                    logger,
+                    string_from_format(
+                        "## Se conecta el Worker %u - Cantidad total de Workers: %d",
+                        worker_id,
+                        workers_after_increment
+                    ),
+                    m
+                );
                 metadata_clear(m);
 
                 // Agregar worker a lista de workers idle (disponible para asignación)
@@ -364,6 +378,30 @@ void *handle_client_thread(void *arg)
             uint8_t op_peek = 0;
             int peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
 
+            // Log de diagnóstico: ver qué retorna el peek (solo opcodes válidos)
+            if (peek_res > 0)
+            {
+                if (op_peek == OP_MASTER_QUERY_COMPLETE || 
+                    op_peek == OP_WORKER_READ_RESULT || 
+                    op_peek == OP_WORKER_QUERY_FINISHED)
+                {
+                    log_info(logger, "[MASTER] ✓ Peek detectó mensaje VÁLIDO del Worker %u (socket %d) - opcode=0x%02X", 
+                             client->worker_id, client->socket_conn, op_peek);
+                }
+                else
+                {
+                    // Opcode no reconocido - puede ser basura o tráfico de otro módulo
+                    // NO consumir, simplemente ignorar en este ciclo
+                    log_debug(logger, "[MASTER] Peek detectó opcode no reconocido del Worker %u (socket %d) - opcode=0x%02X", 
+                                client->worker_id, client->socket_conn, op_peek);
+                }
+            }
+            else if (peek_res < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+            {
+                log_debug(logger, "[MASTER] Error en peek del Worker %u (socket %d): %s", 
+                          client->worker_id, client->socket_conn, strerror(errno));
+            }
+
             if (peek_res > 0 && op_peek == OP_MASTER_QUERY_COMPLETE)
             {
                 // Worker completó una query
@@ -378,68 +416,86 @@ void *handle_client_thread(void *arg)
                     if (args->query_sessions && args->query_sessions_mutex)
                     {
                         pthread_mutex_lock(args->query_sessions_mutex);
-                        for (int i = 0; i < list_size(args->query_sessions); i++)
-                        {
-                            t_query_session *sess = list_get(args->query_sessions, i);
-                            if (sess->query_id == completed_query_id)
+                         for (int i = 0; i < list_size(args->query_sessions); i++)
                             {
-                                completed_session = sess;
-                                break;
+                                t_query_session *sess = list_get(args->query_sessions, i);
+                                if (sess && sess->query_id == completed_query_id)
+                                {
+                                    completed_session = sess;
+                                    break;
+                                }
                             }
-                        }
                         pthread_mutex_unlock(args->query_sessions_mutex);
                     }
 
                     if (completed_session && result)
                     {
                         // Enviar resultado al QueryControl
-                        if (protocol_send_query_result(completed_session->querycontrol_socket,
-                                                       completed_query_id, result) == 0)
-                        {
-                            // Log obligatorio: Finalización de Query
-                            t_metadata *m = metadata_create(LOG_CORE);
-                            metadata_add(m, "QueryID", string_from_format("%u", completed_query_id));
-                            metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Se terminó la Query %u, en el Worker %u", completed_query_id);
-                            metadata_clear(m);
-                        }
+                        protocol_send_query_result(completed_session->querycontrol_socket,
+                                       completed_session->query_id,
+                                       result);
+                        
+                        // Log obligatorio: Finalización de Query
+                        t_metadata *m = metadata_create(LOG_CORE);
+                        logger_info(
+                            logger,
+                            string_from_format(
+                                "## Se terminó la Query %u en el Worker %u",
+                                completed_session->query_id,
+                                client->worker_id
+                            ),
+                            m
+                        );
+                        metadata_clear(m);
 
                         // Marcar worker como disponible nuevamente
                         if (args->workers_list && args->workers_list_mutex)
-                        {
-                            pthread_mutex_lock(args->workers_list_mutex);
-                            for (int i = 0; i < list_size(args->workers_list); i++)
                             {
-                                t_worker_info *winfo = list_get(args->workers_list, i);
-                                if (winfo->socket_conn == client->socket_conn)
+                                pthread_mutex_lock(args->workers_list_mutex);
+                                for (int i = 0; i < list_size(args->workers_list); i++)
                                 {
-                                    winfo->is_busy = false;
-                                    break;
+                                    t_worker_info *winfo = list_get(args->workers_list, i);
+                                    if (winfo && winfo->socket_conn == client->socket_conn)
+                                    {
+                                        winfo->is_busy = false;
+                                        log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
+                                        break;
+                                    }
                                 }
+                                pthread_mutex_unlock(args->workers_list_mutex);
                             }
-                            pthread_mutex_unlock(args->workers_list_mutex);
-                        }
 
-                        // Marcar session como inactiva o removerla
-                        if (args->query_sessions && args->query_sessions_mutex)
-                        {
-                            pthread_mutex_lock(args->query_sessions_mutex);
-                            completed_session->is_active = false;
-                            pthread_mutex_unlock(args->query_sessions_mutex);
-                        }
+                            if (args->query_sessions && args->query_sessions_mutex)
+                            {
+                                pthread_mutex_lock(args->query_sessions_mutex);
+                                for (int i = 0; i < list_size(args->query_sessions); i++)
+                                {
+                                    t_query_session *sess = list_get(args->query_sessions, i);
+                                    if (sess == completed_session)
+                                    {
+                                        list_remove(args->query_sessions, i);
+                                        break;
+                                    }
+                                }
+                                pthread_mutex_unlock(args->query_sessions_mutex);
+                            }
+
+                         free_query_session(completed_session);
                     }
 
                     if (result)
                         free(result);
                 }
             }
-            else if (peek_res > 0 && op_peek == OP_QUERY_READ_MESSAGE)
+            else if (peek_res > 0 && op_peek == OP_WORKER_READ_RESULT)
             {
-                // Worker envía mensaje de lectura intermedio
+                // Worker envía resultado de lectura (READ)
                 uint32_t query_id = 0;
+                char *file_tag = NULL;
                 char *read_data = NULL;
+                uint32_t data_size = 0;
 
-                if (protocol_recv_query_read_message(client->socket_conn, &query_id, &read_data) == 0)
+                if (protocol_recv_worker_read_result(client->socket_conn, &query_id, &file_tag, &read_data, &data_size) == 0)
                 {
                     // Buscar la session correspondiente
                     t_query_session *session = NULL;
@@ -459,23 +515,135 @@ void *handle_client_thread(void *arg)
                         pthread_mutex_unlock(args->query_sessions_mutex);
                     }
 
-                    if (session && read_data)
+                    if (session && read_data && file_tag)
                     {
+                        // Formatear mensaje: File:Tag|Contenido
+                        size_t message_len = strlen(file_tag) + 1 + data_size + 1;
+                        char *formatted_message = malloc(message_len);
+                        snprintf(formatted_message, message_len, "%s|%s", file_tag, read_data);
+                        
                         // Reenviar mensaje de lectura al QueryControl
                         if (protocol_send_query_read_message(session->querycontrol_socket,
-                                                            query_id, read_data) == 0)
+                                                            query_id, formatted_message) == 0)
                         {
                             // Log obligatorio: Envío de lectura a Query Control
                             t_metadata *m = metadata_create(LOG_CORE);
-                            metadata_add(m, "QueryID", string_from_format("%u", query_id));
-                            metadata_add(m, "WorkerID", string_from_format("%u", client->worker_id));
-                            logger_info(logger, "## Se envía un mensaje de lectura de la Query en el Worker al Query Control", m);
+                            logger_info(
+                                logger,
+                                string_from_format(
+                                    "## Se envía un mensaje de lectura de la Query %u en el Worker %u al Query Control",
+                                    query_id,
+                                    client->worker_id
+                                ),
+                                m
+                            );
                             metadata_clear(m);
                         }
+                        
+                        free(formatted_message);
                     }
 
+                    if (file_tag)
+                        free(file_tag);
                     if (read_data)
                         free(read_data);
+                }
+            }
+
+            // Worker notifica que finalizó exitosamente una query (END)
+            else if (peek_res > 0 && op_peek == OP_WORKER_QUERY_FINISHED)
+            {
+                uint32_t finished_query_id = 0;
+                
+                log_info(logger, "[MASTER] Recibido OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
+                
+                // protocol_recv_worker_query_finished() consume el opcode internamente
+                if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
+                {
+                    log_info(logger, "[MASTER] Query %u finalizó según Worker %u", finished_query_id, client->worker_id);
+                    
+                    // Buscar la session correspondiente
+                    t_query_session *finished_session = NULL;
+
+                    if (args->query_sessions && args->query_sessions_mutex)
+                    {
+                        pthread_mutex_lock(args->query_sessions_mutex);
+                        for (int i = 0; i < list_size(args->query_sessions); i++)
+                        {
+                            t_query_session *sess = list_get(args->query_sessions, i);
+                            if (sess->query_id == finished_query_id)
+                            {
+                                finished_session = sess;
+                                break;
+                            }
+                        }
+                        pthread_mutex_unlock(args->query_sessions_mutex);
+                    }
+
+                    if (finished_session)
+                    {
+                        // Enviar notificación de éxito al QueryControl
+                        protocol_send_query_result(finished_session->querycontrol_socket,
+                                                    finished_session->query_id,
+                                                    "SUCCESS");
+                        
+                        // Log obligatorio: Finalización de Query
+                        t_metadata *m = metadata_create(LOG_CORE);
+                            logger_info(
+                                logger,
+                                string_from_format(
+                                    "## Se terminó la Query %u en el Worker %u",
+                                    finished_session->query_id,
+                                    client->worker_id
+                                ),
+                                m
+                            );
+                            metadata_clear(m);
+                        
+
+                        // Marcar worker como disponible nuevamente
+                        if (args->workers_list && args->workers_list_mutex)
+                        {
+                            pthread_mutex_lock(args->workers_list_mutex);
+                            for (int i = 0; i < list_size(args->workers_list); i++)
+                            {
+                                t_worker_info *winfo = list_get(args->workers_list, i);
+                                if (winfo && winfo->socket_conn == client->socket_conn)
+                                {
+                                    winfo->is_busy = false;
+                                    log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
+                                    break;
+                                }
+                            }
+                            pthread_mutex_unlock(args->workers_list_mutex);
+                        }
+
+                        // Marcar session como inactiva
+                        if (args->query_sessions && args->query_sessions_mutex)
+                        {
+                            pthread_mutex_lock(args->query_sessions_mutex);
+                            for (int i = 0; i < list_size(args->query_sessions); i++)
+                            {
+                                t_query_session *sess = list_get(args->query_sessions, i);
+                                if (sess == finished_session)
+                                {
+                                    list_remove(args->query_sessions, i);
+                                    break;
+                                }
+                            }
+                            pthread_mutex_unlock(args->query_sessions_mutex);
+                            log_info(logger, "[MASTER] Query %u marcada como inactiva", finished_query_id);
+                        }
+                        free_query_session(finished_session);
+                    }
+                    else
+                    {
+                        log_error(logger, "[MASTER] ERROR: No se encontró la session para Query %u", finished_query_id);
+                    }
+                }
+                else
+                {
+                    log_error(logger, "[MASTER] ERROR: Fallo al recibir OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
                 }
             }
         }
@@ -519,13 +687,20 @@ void *handle_client_thread(void *arg)
             
             // Log obligatorio: Desconexión de Query Control
             t_metadata *m = metadata_create(LOG_CORE);
-            metadata_add(m, "QueryID", string_from_format("%u", disconnected_session->query_id));
-            metadata_add(m, "Prioridad", string_from_format("%u", disconnected_session->priority));
-            metadata_add(m, "NivelMultiprocesamiento", string_from_format("%d", current_workers));
-            logger_info(logger, "## Se desconecta un Query Control. Se finaliza la Query", m);
+            logger_info(
+                logger,
+                string_from_format(
+                    "## Se desconecta un Query Control. Se finaliza la Query %u con prioridad %u. Nivel multiprocesamiento %d",
+                    disconnected_session->query_id,
+                    disconnected_session->priority,
+                    current_workers
+                ),
+                m
+            );
             metadata_clear(m);
             
             // Si la query está en ejecución (EXEC), debemos notificar al Worker
+            uint32_t worker_id_for_log = 0;
             if (disconnected_session->is_active && disconnected_session->worker_socket > 0)
             {
                 // TODO: Implementar OP_MASTER_CANCEL para desalojar query
@@ -542,13 +717,64 @@ void *handle_client_thread(void *arg)
                         t_worker_info *winfo = list_get(args->workers_list, i);
                         if (winfo && winfo->socket_conn == disconnected_session->worker_socket)
                         {
-                            winfo->is_busy = false;
+                            worker_id_for_log = winfo->worker_id;
                             break;
                         }
                     }
                     pthread_mutex_unlock(args->workers_list_mutex);
                 }
             }
+            if (protocol_send_master_evict(disconnected_session->worker_socket,disconnected_session->query_id) == 0)
+                {
+                    uint32_t evicted_id = 0, evicted_pc = 0;
+                    if (protocol_recv_worker_evict_ack(disconnected_session->worker_socket, &evicted_id, &evicted_pc) == 0)
+                    {
+                        // Log de desalojo por desconexión
+                        t_metadata *md = metadata_create(LOG_CORE);
+                        logger_info(
+                            logger,
+                            string_from_format(
+                                "## Se desaloja la Query %u - Prioridad= %u del Worker %u - Motivo: DESCONEXION",
+                                disconnected_session->query_id,
+                                disconnected_session->priority,
+                                worker_id_for_log
+                            ),
+                            md
+                        );
+                        metadata_clear(md);                
+                        } else {
+                             // Si el Worker no devuelve el ack, igual se libera su estado
+                            if (args->workers_list && args->workers_list_mutex) {
+                                pthread_mutex_lock(args->workers_list_mutex);
+                                for (int i = 0; i < list_size(args->workers_list); i++) {
+                                    t_worker_info *winfo = list_get(args->workers_list, i);
+                                    if (winfo && winfo->socket_conn == disconnected_session->worker_socket) {
+                                        winfo->is_busy = false;
+                                        break;
+                                    }
+                                }
+                                pthread_mutex_unlock(args->workers_list_mutex);
+                            }
+                            t_metadata *me = metadata_create(LOG_CORE);
+                            logger_warning(logger, "No se recibió ack de evict del Worker", me);
+                            metadata_clear(me);
+                    }
+                }
+
+            if (args->workers_list && args->workers_list_mutex)
+            {
+                pthread_mutex_lock(args->workers_list_mutex);
+                for (int i = 0; i < list_size(args->workers_list); i++)
+                {
+                    t_worker_info *winfo = list_get(args->workers_list, i);
+                    if (winfo && winfo->socket_conn == disconnected_session->worker_socket)
+                    {
+                        winfo->is_busy = false;
+                        break;
+                    }
+                }
+                pthread_mutex_unlock(args->workers_list_mutex);
+        }
             
             // Remover la session de la lista
             if (args->query_sessions && args->query_sessions_mutex)
@@ -560,15 +786,15 @@ void *handle_client_thread(void *arg)
                     if (sess == disconnected_session)
                     {
                         list_remove(args->query_sessions, i);
-                        free_query_session(disconnected_session);
                         break;
                     }
                 }
                 pthread_mutex_unlock(args->query_sessions_mutex);
             }
-        }
+            free_query_session(disconnected_session);
     }
 
+}
     meta = metadata_create(LOG_SOCKET);
     metadata_add(meta, "client_id", string_from_format("%d", client->client_id));
     logger_warning(logger, "Cliente desconectado, finalizando hilo.", meta);
@@ -577,7 +803,6 @@ void *handle_client_thread(void *arg)
     free(args);
     return NULL;
 }
-
 /* ========================================================================== */
 /*                     COMPARADOR PARA SCHEDULER DE PRIORIDADES               */
 /* ========================================================================== */
@@ -735,11 +960,7 @@ void *scheduler_priority_thread(void *arg)
                             
                             // Log de desalojo
                             t_metadata *m = metadata_create(LOG_CORE);
-                            metadata_add(m, "QueryID_Desalojada", string_from_format("%u", active_query_to_evict->query_id));
-                            metadata_add(m, "Prioridad_Desalojada", string_from_format("%u", active_query_to_evict->priority));
-                            metadata_add(m, "PC_Guardado", string_from_format("%u", evicted_pc));
-                            metadata_add(m, "QueryID_Prioritaria", string_from_format("%u", highest_priority_query->query_id));
-                            metadata_add(m, "Prioridad_Nueva", string_from_format("%u", highest_priority_query->priority));
+
                             logger_info(logger, "## Desalojo (Preemption) ejecutado", m);
                             metadata_clear(m);
                         }
@@ -772,6 +993,7 @@ void *scheduler_priority_thread(void *arg)
         {
             // Asignar query al worker con PC (puede ser 0 si es nueva, o > 0 si fue desalojada)
             if (protocol_send_master_path(available_worker->socket_conn,
+                                          highest_priority_query->query_id,
                                           highest_priority_query->query_path,
                                           highest_priority_query->pc) == 0)
             {
@@ -783,11 +1005,16 @@ void *scheduler_priority_thread(void *arg)
 
                 // Log obligatorio: Asignación de query
                 t_metadata *m = metadata_create(LOG_CORE);
-                metadata_add(m, "QueryID", string_from_format("%u", highest_priority_query->query_id));
-                metadata_add(m, "Prioridad", string_from_format("%u", highest_priority_query->priority));
-                metadata_add(m, "PC", string_from_format("%u", highest_priority_query->pc));
-                metadata_add(m, "WorkerID", string_from_format("%u", available_worker->worker_id));
-                logger_info(logger, "## Se envía la Query al Worker", m);
+                logger_info(
+                        logger,
+                        string_from_format(
+                            "## Se envía la Query %u con prioridad %u al Worker %u",
+                            highest_priority_query->query_id,
+                            highest_priority_query->priority,
+                            available_worker->worker_id
+                        ),
+                        m
+                    );
                 metadata_clear(m);
             }
             else
@@ -836,10 +1063,10 @@ void *aging_thread(void *arg)
     while (true)
     {
         // Dormir por TIEMPO_AGING milisegundos
-        //usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
+        usleep(tiempo_aging_ms * 1000); // convertir ms a microsegundos
         
         if (query_sessions && query_sessions_mutex)
-        {-
+        {
             pthread_mutex_lock(query_sessions_mutex);
             
             time_t current_time = time(NULL);
@@ -962,6 +1189,7 @@ void *scheduler_thread(void *arg)
             {
                 // Asignar query al worker
                 if (protocol_send_master_path(available_worker->socket_conn,
+                                              pending_query->query_id,
                                               pending_query->query_path,
                                               pending_query->pc) == 0)
                 {
@@ -973,10 +1201,16 @@ void *scheduler_thread(void *arg)
 
                     // Log obligatorio: Asignación de query
                     t_metadata *m = metadata_create(LOG_CORE);
-                    metadata_add(m, "QueryID", string_from_format("%u", pending_query->query_id));
-                    metadata_add(m, "Prioridad", string_from_format("%u", pending_query->priority));
-                    metadata_add(m, "WorkerID", string_from_format("%u", available_worker->worker_id));
-                    logger_info(logger, "## Se envía la Query al Worker", m);
+                    logger_info(
+                        logger,
+                        string_from_format(
+                            "## Se envía la Query %u con prioridad %u al Worker %u",
+                             pending_query->query_id,
+                             pending_query->priority,
+                            available_worker->worker_id
+                        ),
+                        m
+                    );
                     metadata_clear(m);
                 }
                 else

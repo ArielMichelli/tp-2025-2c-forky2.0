@@ -190,12 +190,14 @@ int protocol_send_worker_register_ack(int fd, uint32_t worker_id) {
     return 0;
 }
 
-int protocol_send_master_path(int fd, const char* path, uint32_t pc) {
+int protocol_send_master_path(int fd, uint32_t query_id, const char* path, uint32_t pc) {
     uint8_t op = OP_MASTER_SEND_PATH;
     uint32_t len = htonl(strlen(path) + 1); // incluir terminador
     uint32_t pc_net = htonl(pc);
+    uint32_t qid_net = htonl(query_id);
 
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1; 
     if (send(fd, &len, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, path, strlen(path) + 1, MSG_NOSIGNAL) <= 0) return -1; // +1
     if (send(fd, &pc_net, 4, MSG_NOSIGNAL) <= 0) return -1;
@@ -203,16 +205,21 @@ int protocol_send_master_path(int fd, const char* path, uint32_t pc) {
     return 0;
 }
 
-int protocol_recv_master_path(int fd, char** out_path, uint32_t* out_pc) {
-    if (!out_path || !out_pc) return -1;
+int protocol_recv_master_path(int fd,uint32_t* out_query_id, char** out_path, uint32_t* out_pc) {
+    if (!out_query_id || !out_path || !out_pc) return -1;
 
     uint8_t  op = 0;
+    uint32_t qid_net = 0;
     uint32_t len_net = 0;
     uint32_t pc_net  = 0;
 
     // opcode
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_MASTER_SEND_PATH) return -1;
+
+     // query_id
+    if (recv(fd, &qid_net, 4, MSG_WAITALL) <= 0) return -1;
+    *out_query_id = ntohl(qid_net);
 
     // longitud del path
     if (recv(fd, &len_net, 4, 0) <= 0) return -1;
@@ -808,11 +815,20 @@ int protocol_send_worker_query_finished(int fd, uint32_t query_id) {
 }
 
 int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id) {
+    // Leer opcode
+    uint8_t opcode = 0;
+    if (recv(fd, &opcode, sizeof(uint8_t), MSG_WAITALL) != sizeof(uint8_t))
+        return -1;
+    
+    if (opcode != OP_WORKER_QUERY_FINISHED)
+        return -2;
+    
+    // Leer query_id
     uint32_t query_id_net;
-
-    if (recv(fd, &query_id_net, 4, MSG_WAITALL) != 4) return -1;
+    if (recv(fd, &query_id_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t))
+        return -3;
+    
     *out_query_id = ntohl(query_id_net);
-
     return 0;
 }
 

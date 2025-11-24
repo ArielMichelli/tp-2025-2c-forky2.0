@@ -10,17 +10,11 @@
 #include <utils/sockets.h>
 #include <utils/protocol.h>
 #include <pthread.h>
-#include <handlers/handlers.h>
+#include "../operations/storage_operations.h"  // Para storage_ctx
 
-
-// enum { OP_STORAGE_HANDSHAKE = 0, OP_STORAGE_READ = 4, OP_STORAGE_END = 9 };
-// enum { ST_OK = 0, ST_ERROR = 255 };
-// enum { OP_STORAGE_HANDSHAKE = 0, OP_STORAGE_READ = 4, OP_STORAGE_WRITE = 3, OP_STORAGE_END = 9 };
-// enum { OP_STORAGE_HANDSHAKE = 0, OP_STORAGE_CREATE = 1, OP_STORAGE_WRITE = 3, OP_STORAGE_READ = 4, OP_STORAGE_END = 9 };
-// enum { OP_STORAGE_HANDSHAKE = 0, OP_STORAGE_CREATE = 1, OP_STORAGE_TRUNCATE = 2, OP_STORAGE_WRITE = 3, OP_STORAGE_READ = 4, OP_STORAGE_END = 9 };
-// enum { OP_STORAGE_HANDSHAKE = 0, OP_STORAGE_CREATE = 1, OP_STORAGE_TRUNCATE = 2, OP_STORAGE_WRITE = 3, OP_STORAGE_READ = 4, OP_STORAGE_TAG = 5, OP_STORAGE_COMMIT = 6, OP_STORAGE_FLUSH = 7, OP_STORAGE_DELETE = 8, OP_STORAGE_END = 9 };
-
+// Usar los valores del protocolo definidos en utils/protocol.h
 extern t_log *STORAGE_LOG;
+extern t_storage_context* storage_ctx;  // Contexto global de Storage
 
 static int workers_conectados = 0;
 
@@ -78,7 +72,7 @@ static void *worker_thread(void *arg)
             uint32_t base = ntohl(base_net);
             uint32_t size = ntohl(size_net);
 
-            void* buffer = handle_read_file_tag(data->punto_montaje, name, base, size);
+            void* buffer = storage_read_file(storage_ctx, name, base, size);
 
                 if (!buffer) {
                 send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
@@ -137,7 +131,9 @@ static void *worker_thread(void *arg)
                 break;
             }
 
-            handle_write_file_tag(data->punto_montaje, name, buffer, size);
+            if (!storage_write_file(storage_ctx, name, base, buffer, size)) {
+                log_error(STORAGE_LOG, "Error en storage_write_file para %s", name);
+            }
 
             // responder solo ST_OK
             if (send(fd, (uint8_t[]){ST_OK}, 1, 0) < 0)
@@ -195,7 +191,10 @@ static void *worker_thread(void *arg)
             uint32_t size = ntohl(size_net);
             
             log_info(STORAGE_LOG, "##CREATE '%s' tag='%s' size=%u -> creando archivo real...", file, tag, size);
-            handle_create_file_tag(data->punto_montaje, tag);  //(crea /Files/<tag>.txt)
+            
+             if (!storage_create_file(storage_ctx, file, tag)) {
+                log_error(STORAGE_LOG, "Error en storage_create_file para %s:%s", file, tag);
+            }
 
             // responder al Worker
             if (send(fd, (uint8_t[]){ST_OK}, 1, 0) < 0)
@@ -260,7 +259,11 @@ static void *worker_thread(void *arg)
             }
             uint32_t new_size = ntohl(new_size_net);
 
-            log_info(STORAGE_LOG, "##TRUNCATE '%s' tag='%s' -> new size: %u (mock)", file, tag, new_size);
+            log_info(STORAGE_LOG, "##TRUNCATE '%s' tag='%s' -> new size: %u", file, tag, new_size);
+
+            if (!storage_truncate_file(storage_ctx, file, tag, new_size)) {
+                log_error(STORAGE_LOG, "Error en storage_truncate_file para %s:%s", file, tag);
+            }
 
             if (send(fd, (uint8_t[]){ST_OK}, 1, 0) < 0)
             {
@@ -287,36 +290,11 @@ static void *worker_thread(void *arg)
 
                 log_info(STORAGE_LOG, "TAG %s:%s -> %s:%s", file_orig, tag_orig, file_dst, tag_dst);
 
-                // Construir paths reales
-                char src_path[512], dst_path[512];
-                snprintf(src_path, sizeof(src_path), "%s/Files/%s.txt", data->punto_montaje, tag_orig);
-                snprintf(dst_path, sizeof(dst_path), "%s/Files/%s.txt", data->punto_montaje, tag_dst);
-
-                FILE *src = fopen(src_path, "rb");
-                if (!src) {
-                    log_error(STORAGE_LOG, "No se pudo abrir archivo origen: %s", src_path);
+                if (!storage_tag_file(storage_ctx, file_orig, tag_orig, file_dst, tag_dst)) {
+                    log_error(STORAGE_LOG, "Error en storage_tag_file");
                     send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
                     goto cleanup_tag;
                 }
-
-                FILE *dst = fopen(dst_path, "wb");
-                if (!dst) {
-                    log_error(STORAGE_LOG, "No se pudo crear archivo destino: %s", dst_path);
-                    fclose(src);
-                    send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
-                    goto cleanup_tag;
-                }
-
-                char buffer[4096];
-                size_t bytes;
-                while ((bytes = fread(buffer, 1, sizeof(buffer), src)) > 0) {
-                    fwrite(buffer, 1, bytes, dst);
-                }
-
-                fclose(src);
-                fclose(dst);
-
-                log_info(STORAGE_LOG, "Archivo clonado correctamente de '%s' a '%s'", src_path, dst_path);
 
                 // Enviar confirmación al Worker
                 if (send(fd, (uint8_t[]){ST_OK}, 1, MSG_NOSIGNAL) < 0) {
@@ -381,15 +359,39 @@ static void *worker_thread(void *arg)
                     tag[tag_len] = '\0';
                 }
 
-                // Log y respuesta
-                if (tag) {
-                    log_info(STORAGE_LOG, "##%s '%s:%s' -> OK (mock)", op_name, file, tag);
-                    free(tag);
-                } else {
-                    log_info(STORAGE_LOG, "##%s '%s' -> OK (mock)", op_name, file);
+                // Ejecutar operación real según el tipo
+                if (op == OP_STORAGE_DELETE) {
+                    // DELETE solo recibe file (que en realidad es file:tag completo)
+                    log_info(STORAGE_LOG, "##DELETE '%s'", file);
+                    if (!storage_delete_file(storage_ctx, file)) {
+                        log_error(STORAGE_LOG, "Error en storage_delete_file para %s", file);
+                    }
+                    send(fd, (uint8_t[]){ST_OK}, 1, 0);
+                } else if (op == OP_STORAGE_COMMIT) {
+                    // COMMIT requiere file:tag
+                    if (tag) {
+                        log_info(STORAGE_LOG, "##COMMIT '%s:%s'", file, tag);
+                        if (storage_commit_tag(storage_ctx, file, tag)) {
+                            send(fd, (uint8_t[]){ST_OK}, 1, 0);
+                        } else {
+                            send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                        }
+                        free(tag);
+                    } else {
+                        log_error(STORAGE_LOG, "COMMIT requiere tag");
+                        send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                    }
+                } else if (op == OP_STORAGE_FLUSH) {
+                    // FLUSH puede ser global o específico
+                    log_info(STORAGE_LOG, "##FLUSH '%s%s%s'", file, tag ? ":" : "", tag ? tag : "");
+                    if (storage_flush_tag(storage_ctx, file, tag)) {
+                        send(fd, (uint8_t[]){ST_OK}, 1, 0);
+                    } else {
+                        send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                    }
+                    if (tag) free(tag);
                 }
                 
-                send(fd, (uint8_t[]){ST_OK}, 1, 0);
                 free(file);
             }
     }
@@ -421,7 +423,7 @@ void loop_aceptar_workers(int server_fd, uint32_t block_size, const char* punto_
 
         if (protocol_recv_worker_handshake(fd, &worker_id) < 0) {
             log_warning(STORAGE_LOG, "Handshake inválido de Worker");
-            protocol_send_storage_handshake_error(fd); // enviar ST_ERROR
+            send(fd, (uint8_t[]){ST_ERROR}, 1, 0); // enviar ST_ERROR
             close(fd);
             continue;
         }

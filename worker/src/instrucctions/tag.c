@@ -37,31 +37,21 @@ void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
         return;
     }
 
-    log_info(logger, "[TAG] [WORKER] Iniciando operación — %s:%s → %s:%s", file_orig, tag_orig, file_dst, tag_dst);
-
     // Envío de solicitud al Storage
-    log_info(logger, "[TAG] [WORKER → STORAGE] Solicitando replicación del tag '%s' desde '%s' hacia '%s:%s'",
-             tag_orig, file_orig, file_dst, tag_dst);
-
     if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig, file_dst, tag_dst) < 0) {
-        log_error(logger, "[TAG] [WORKER → STORAGE] Error al enviar solicitud (errno=%d)", errno);
+        log_error(logger, "[TAG] Error al enviar", errno);
         return;
     }
-
-    log_info(logger, "[TAG] [WORKER → STORAGE] Solicitud enviada correctamente. Esperando respuesta...");
 
     // Recepción de respuesta
     int response_code = protocol_recv_storage_response(storage_fd);
 
     if (response_code < 0) {
-        log_error(logger, "[TAG] [STORAGE → WORKER] Error al recibir respuesta (errno=%d)", errno);
+        log_error(logger, "[TAG] Error al recibir respuesta");
         return;
     }
 
-    if (response_code == ST_OK) {
-        log_info(logger, "[TAG] [STORAGE → WORKER] Operación exitosa — Tag '%s' replicado en '%s'", tag_dst, file_dst);
-    } else {
-        log_error(logger, "[TAG] [STORAGE → WORKER] Error al replicar tag '%s' en '%s' — Código de respuesta: %d",
-                  tag_dst, file_dst, response_code);
+    if (response_code != ST_OK) {
+        log_error(logger, "[TAG] Error en operación — Código: %d", response_code);
     }
 }

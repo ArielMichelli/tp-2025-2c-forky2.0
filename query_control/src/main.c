@@ -70,42 +70,6 @@ int main(int argc, char *argv[])
     }
 
     /*
-    ========================================
-    📄 LECTURA LÍNEA POR LÍNEA DEL ARCHIVO
-    ========================================
-    */
-    // Es mucho mas estetico pero bueno no lo pide la consigna
-    // log_info(logger, "=== CONTENIDO DEL ARCHIVO DE QUERY ===");
-    // log_info(logger, "Archivo: %s", archivo_query);
-    // log_info(logger, "======================================");
-    
-    // // Dividir el contenido en líneas
-    // char **lines = string_split(query_content, "\n");
-    // int line_count = 0;
-    
-    // // Contar y mostrar cada línea
-    // for (int i = 0; lines[i] != NULL; i++) {
-    //     // Limpiar espacios en blanco al inicio y final
-    //     string_trim(&lines[i]);
-        
-    //     // Solo mostrar líneas no vacías
-    //     if (strlen(lines[i]) > 0) {
-    //         line_count++;
-    //         log_debug(logger, "Línea %d: %s", line_count, lines[i]);
-    //     }
-    // }
-    
-    // log_info(logger, "======================================");
-    // log_info(logger, "Total de instrucciones: %d", line_count);
-    // log_info(logger, "======================================");
-    
-    // // Liberar el array de líneas
-    // for (int i = 0; lines[i] != NULL; i++) {
-    //     free(lines[i]);
-    // }
-    // free(lines);
-
-    /*
     Limpiamos las instrucciones para que este sea enviado al master de forma estandar
     */
     char content_clean[4096];
@@ -147,28 +111,6 @@ int main(int argc, char *argv[])
     {
         free(motivo_final);
     }
-
-    /*
-        while (is_master_server_active(logger, master_conn))
-        {
-
-            TODO:
-            Dentro de este while valida que la conection con el master este activa
-            Si se desactiva es necesario manejar el error.
-            - Validar que la desactivación fue porque finalizo el programa exitosamente o no.
-            - Agregar el handshake de escucha con el master.
-            - Realizar acciones con el master.
-            - Cortar la conection manualmente si lo amerita.
-
-
-            usleep(1000000); // REMOVER: Esto es para no saturar la CPU ;) 1.000.000 microsegundos = 1 segundo
-        }
-
-        t_metadata *meta_end = metadata_create(LOG_CORE);
-        metadata_add(meta_end, "Motivo", "Desconexión del Master");
-        logger_info(logger, "## Query Finalizada.", meta_end);
-        metadata_clear(meta_end);
-    */
 
     // Me desconecto del modulo master
     disconnect_master_server(logger, master_conn);

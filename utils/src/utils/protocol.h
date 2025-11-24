@@ -102,8 +102,8 @@ int protocol_send_query_assign(int fd, uint32_t query_id, char *query_path);
 int protocol_recv_query_complete(int fd, uint32_t *out_query_id, char **out_result);
 int protocol_send_worker_register_master(int fd, uint32_t worker_id);
 
-int protocol_send_master_path(int fd, const char *path, uint32_t pc);
-int protocol_recv_master_path(int fd, char **out_path, uint32_t *out_pc);
+int protocol_send_master_path(int fd, uint32_t query_id, const char *path, uint32_t pc);
+int protocol_recv_master_path(int fd, uint32_t* out_query_id, char **out_path, uint32_t *out_pc);
 
 int protocol_send_master_evict(int fd, uint32_t query_id);
 int protocol_recv_master_evict(int fd, uint32_t *out_query_id);
