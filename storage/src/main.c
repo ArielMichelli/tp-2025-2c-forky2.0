@@ -67,13 +67,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Crear directorio Files
-    char files_path[512];
-    snprintf(files_path, sizeof(files_path), "%s/Files", punto);
-    if (mkdir(files_path, 0755) == -1 && errno != EEXIST) {
-        log_warning(STORAGE_LOG, "No se pudo crear directorio Files/ - continuando...");
-    }
-
     // Inicializar el File System
     if (!fs_init(punto, fresh_start, STORAGE_LOG)) {
         log_error(STORAGE_LOG, "Error al inicializar el File System");
