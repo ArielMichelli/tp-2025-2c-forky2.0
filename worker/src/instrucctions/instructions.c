@@ -92,7 +92,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
                 log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
             } else {
-                log_info(logger, "\x1b[32m✓ [WORKER] Query %u - Notificación enviada al Master\x1b[0m", query_id);
+                log_info(logger, "[WORKER] Query %u finalizada - Notificación enviada al Master", query_id);
             }
 
             goto query_finished;

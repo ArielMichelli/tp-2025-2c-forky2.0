@@ -221,7 +221,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
 // Elimina un hard link de bloque lógico
 bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               t_log* logger) {
+                               uint32_t physical_block_num, t_log* logger) {
     char logical_path[512];
     
     snprintf(logical_path, sizeof(logical_path),
@@ -233,9 +233,10 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    // Log obligatorio (sin número físico por simplicidad)
+    // Log obligatorio con bloque físico
     extern uint32_t current_query_id;
-    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u", current_query_id++, file_name, tag_name, logical_block_num);
+    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u", 
+             current_query_id++, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 

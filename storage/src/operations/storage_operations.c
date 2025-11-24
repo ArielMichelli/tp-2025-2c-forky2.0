@@ -162,7 +162,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
             free(block_num_ptr);
             
             // Eliminar hard link
-            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, ctx->logger);
+            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger);
             
             // Verificar si el bloque físico puede liberarse
             // Contar cuántos links tiene (usando stat)
@@ -362,7 +362,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
             bloques_deduplicados++;
 
             // Eliminar hard link actual
-            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, ctx->logger);
+            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, current_physical_block, ctx->logger);
             
             // Crear nuevo hard link al bloque existente
             create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, existing_block, ctx->logger);
@@ -510,7 +510,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
         target_physical_block = (uint32_t)new_block;
         
         // Eliminar hard link anterior
-        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, ctx->logger);
+        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, current_physical_block, ctx->logger);
         
         // Crear nuevo hard link
         if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, target_physical_block, ctx->logger)) {
@@ -649,7 +649,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
         uint32_t physical_block = *physical_block_ptr;
         
         // Eliminar hard link
-        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, ctx->logger);
+        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger);
         
         // Verificar referencias restantes
         char block_path[512];

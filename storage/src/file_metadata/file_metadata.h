@@ -98,12 +98,13 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
  * @param file_name Nombre del File
  * @param tag_name Nombre del Tag
  * @param logical_block_num Número de bloque lógico a eliminar
+ * @param physical_block_num Número de bloque físico (para logging)
  * @param logger Logger para mensajes
  * @return true si fue exitoso, false en caso contrario
  */
 bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               t_log* logger);
+                               uint32_t physical_block_num, t_log* logger);
 
 /**
  * Verifica si un File existe.

@@ -398,7 +398,11 @@ static void *worker_thread(void *arg)
 
     shutdown(fd, SHUT_WR);
     close(fd);
-    log_info(STORAGE_LOG, "##Worker desconectado (handler)");
+    
+    // Decrementar contador y log de desconexión
+    workers_conectados--;
+    log_info(STORAGE_LOG, "##Se desconecta el Worker %u - Cantidad de Workers: %d", 
+             worker_id, workers_conectados);
 
     free((void*)data->punto_montaje);
     free(data);
