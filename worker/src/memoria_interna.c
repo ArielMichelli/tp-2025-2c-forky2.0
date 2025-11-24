@@ -620,7 +620,7 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     victima->marco = 0;
     
     // Log obligatorio de reemplazo
-    log_info(logger, "\x1b[35m## Query %u: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
+    log_info(logger, "\x1b[35m## Query <%u>: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
              current_query_id, 
              victima->file_tag, victima->numero_pagina,
              nueva_pagina->file_tag, nueva_pagina->numero_pagina);
