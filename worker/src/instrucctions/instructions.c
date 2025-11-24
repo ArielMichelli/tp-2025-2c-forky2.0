@@ -49,7 +49,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             tipo == INST_DELETE   ? "DELETE"   :
             tipo == INST_END      ? "END"      : "UNKNOWN";
 
-        log_info(logger, "\x1b[35m## Query %u: FETCH - Program Counter: %u - %s\x1b[0m",
+        log_info(logger, "\x1b[35m## Query <%u>: FETCH - Program Counter: <%u> - <%s>\x1b[0m",
                  query_id, i, instrucciones[i]);
 
         switch (tipo)
@@ -79,7 +79,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",
                      query_id, instrucciones[i]);
 
             log_debug(logger, "=================================================================");
@@ -103,7 +103,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
         }
 
         if (tipo != INST_END && tipo != INST_UNK) {
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",
                      query_id, nombre);
         }
     }

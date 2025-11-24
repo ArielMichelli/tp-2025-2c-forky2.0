@@ -19,7 +19,7 @@ void execute_write(const char *instruccion, t_log *logger)
 
     if (!file_tag || !dir_str || !contenido)
     {
-        log_error(logger, "[WRITE] [WORKER] Error de sintaxis — Formato esperado: WRITE <file:tag> <dir_base> <contenido>");
+        log_error(logger, "[WRITE] Error de sintaxis — Formato esperado: WRITE <file:tag> <dir_base> <contenido>");
         return;
     }
 
@@ -31,7 +31,7 @@ void execute_write(const char *instruccion, t_log *logger)
     char *colon = strchr(file_tag, ':');
     if (!colon)
     {
-        log_error(logger, "[WRITE] [WORKER] Error de sintaxis — Faltante ':' en parámetro '%s'", file_tag);
+        log_error(logger, "[WRITE] Error de sintaxis — Faltante ':' en parámetro '%s'", file_tag);
         return;
     }
 
@@ -42,21 +42,21 @@ void execute_write(const char *instruccion, t_log *logger)
     uint32_t dir_base = (uint32_t)atoi(dir_str);
     uint32_t len = strlen(contenido);
 
-    log_info(logger, "[WRITE] [WORKER] Iniciando escritura — File=%s Tag=%s DirBase=%u Tamaño=%u bytes", file, tag, dir_base, len);
+    log_info(logger, "[WRITE] Iniciando escritura — File=%s Tag=%s DirBase=%u Tamaño=%u", file, tag, dir_base, len);
 
     // Escritura en memoria interna
     uint32_t pagina = dir_base / memoria_worker->tamanio_pagina;
     uint32_t offset = dir_base % memoria_worker->tamanio_pagina;
 
-    log_info(logger, "[WRITE] [WORKER] Resolviendo página=%u offset=%u", pagina, offset);
+    log_info(logger, "[WRITE] Resolviendo página=%u offset=%u", pagina, offset);
 
     int resultado = memoria_escribir_pagina(file_tag_original, pagina, offset, contenido, len);
 
     if (resultado < 0)
     {
-        log_error(logger, "[WRITE] [WORKER] Falló escritura — File=%s Tag=%s DirBase=%u", file, tag, dir_base);
+        log_error(logger, "[WRITE] Falló escritura — File=%s Tag=%s DirBase=%u", file, tag, dir_base);
         return;
     }
 
-    log_info(logger, "[WRITE] [WORKER] Escritura completada correctamente — %u bytes escritos en memoria", len);
+    log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos en memoria", len);
 }

@@ -36,13 +36,13 @@ int main(int argc, char *argv[])
     // === Logger ===
     logger = log_create("worker.log", MODULE_NAME, true, log_level_from_string(config->log_level));
 
-    log_debug(logger, "[CORE] Módulo inicializado OK. cfg=%s id=%s", archivo_config, id_worker);
+    log_debug(logger, "[✓] Módulo inicializado OK. cfg=%s id=%s", archivo_config, id_worker);
 
     // === Conexión al Storage ===
     int storage_conn = connect_storage_server(logger, config);
     if (storage_conn < 0)
     {
-        log_error(logger, "[SOCKET] No se pudo conectar al módulo Storage.");
+        log_error(logger, "[x] No se pudo conectar al módulo Storage.");
         abort();
     }
 
@@ -51,7 +51,7 @@ int main(int argc, char *argv[])
     uint32_t worker_id = (uint32_t)atoi(id_worker);
     if (protocol_send_worker_handshake(storage_conn, worker_id) < 0)
     {
-        log_error(logger, "[SOCKET] Falló el envío del handshake al Storage. id=%s", id_worker);
+        log_error(logger, "[x] Falló el envío del handshake al Storage. id=%s", id_worker);
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
@@ -63,16 +63,16 @@ int main(int argc, char *argv[])
 
     if (result < 0) {
         if (result == -2) {
-            log_error(logger, "[SOCKET] Handshake fallido: Storage envió ST_ERROR.");
+            log_error(logger, "[x] Handshake fallido: Storage envió ST_ERROR.");
         } else {
-            log_error(logger, "[SOCKET] Error de conexión durante el Handshake con Storage.");
+            log_error(logger, "[x] Error de conexión durante el Handshake con Storage.");
         }
 
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
 
-    log_info(logger, "[SOCKET] Handshake exitoso con Storage. id=%s block_size=%uB", id_worker, block_size);
+    log_info(logger, "[✓] Handshake exitoso con Storage. id=%s block_size=%uB", id_worker, block_size);
 
 
     // === Inicializar Memoria Interna ===
@@ -81,13 +81,13 @@ int main(int argc, char *argv[])
 
     if (memoria_interna_init(config->tam_memoria, block_size, config->retardo_memoria, algoritmo, storage_conn, logger) < 0)
     {
-        log_error(logger, "[CORE] Error al inicializar la memoria interna.");
+        log_error(logger, "[x] Error al inicializar la memoria interna.");
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
 
     uint32_t cantidad_marcos = config->tam_memoria / block_size;
-    log_info(logger, "\x1b[32m[CORE] Memoria interna inicializada. tam=%dB página=%uB marcos=%u alg=%s retardo=%dms\x1b[32m",
+    log_debug(logger, "[✓] Memoria interna inicializada. tam=%dB página=%uB marcos=%u alg=%s retardo=%dms",
              config->tam_memoria, block_size, cantidad_marcos, config->algoritmo_reemplazo, config->retardo_memoria);
 
     // === Conexión al Master ===
@@ -95,7 +95,7 @@ int main(int argc, char *argv[])
     int master_conn = connect_master_server(logger, config, worker_id_int);
     if (master_conn < 0)
     {
-        log_error(logger, "[SOCKET] No se pudo conectar al módulo Master.");
+        log_error(logger, "[x] No se pudo conectar al módulo Master.");
         disconnect_storage_server(logger, storage_conn);
         abort();
     }
@@ -110,7 +110,7 @@ int main(int argc, char *argv[])
 
         if (result == 0)
         {
-            log_info(logger, "\x1b[35m## Query %u: Se recibe la Query. El path de operaciones es: %s\x1b[0m",query_id, pc, received_path);
+            log_info(logger, "\x1b[35m## Query <%u>: Se recibe la Query. El path de operaciones es: <%s>\x1b[0m", query_id, received_path);
 
             // Ejecutar la tarea pasando Storage y Master
             ejecutar_tarea(query_id, received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
@@ -119,7 +119,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            log_warning(logger, "[PROCESS] Conexión con Master finalizada o error en recepción.");
+            log_warning(logger, "[!] Conexión con Master finalizada o error en recepción.");
             break;
         }
     }
@@ -130,7 +130,7 @@ int main(int argc, char *argv[])
 
     memoria_interna_destroy();
 
-    log_info(logger, "[CORE] Worker finalizado correctamente.");
+    log_info(logger, "[✓] Worker finalizado correctamente.");
 
     return EXIT_SUCCESS;
 }

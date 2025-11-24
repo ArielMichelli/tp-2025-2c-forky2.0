@@ -7,7 +7,7 @@ int connect_master_server(t_log *logger, t_config_worker *config, int worker_id)
 {
     if (!logger || !config)
     {
-        log_error(logger, "[SOCKET] Logger o config nulos en connect_master_server.");
+        log_error(logger, "[x] Logger o config nulos en connect_master_server.");
         return -1;
     }
 
@@ -19,22 +19,19 @@ int connect_master_server(t_log *logger, t_config_worker *config, int worker_id)
     if (server < 0)
     {
         log_error(logger,
-                  "[SOCKET] Error al conectar con Master. host=%s puerto=%d",
+                  "[x] Error al conectar con Master. host=%s puerto=%d",
                   config->ip_master,
                   config->puerto_master);
         return -1;
     }
 
     log_debug(logger,
-             "[SOCKET] Conectado exitosamente al Master. host=%s puerto=%d",
+             "[✓] Conectado exitosamente al Master. <%s:%d>",
              config->ip_master,
              config->puerto_master);
 
-    // ==========================================================
-    // ⚙️ Registro del Worker en el Master
-    // ==========================================================
-    log_info(logger,
-             "[CORE] Enviando registro al Master... worker_id=%d",
+    log_trace(logger,
+             "Enviando registro al Master... worker_id=%d",
              worker_id);
 
     // Enviar registro
@@ -44,20 +41,21 @@ int connect_master_server(t_log *logger, t_config_worker *config, int worker_id)
         if (protocol_recv_worker_register_ack(server, &ack_id) == 0)
         {
             log_debug(logger,
-                     "[CORE] Registro confirmado por el Master. worker_id=%u",
+                     "[✓] Registro confirmado por el Master. worker_id=%u",
                      ack_id);
+            log_info(logger, "[✓] Handshake exitoso con Master. worker_id=%u", ack_id);
         }
         else
         {
             log_error(logger,
-                      "[CORE] No se recibió ACK del Master tras el registro ❌ worker_id=%d",
+                      "[x] No se recibió ACK del Master tras el registro ❌ worker_id=%d",
                       worker_id);
         }
     }
     else
     {
         log_error(logger,
-                  "[CORE] Error al enviar registro del Worker al Master ❌ worker_id=%d",
+                  "[x] Error al enviar registro del Worker al Master ❌ worker_id=%d",
                   worker_id);
         close(server);
         return -1;
@@ -71,15 +69,15 @@ void disconnect_master_server(t_log *logger, int master_conn)
     if (master_conn < 0)
     {
         log_warning(logger,
-                    "[SOCKET] Conexión inválida o ya cerrada. master_conn=%d",
+                    "[!] Conexión inválida o ya cerrada. master_conn=%d",
                     master_conn);
         return;
     }
 
     destroy_connection(logger, &master_conn);
 
-    log_info(logger,
-             "[SOCKET] Desconectado del Master. master_conn=%d",
+    log_warning(logger,
+             "[!] Desconectado del Master. master_conn=%d",
              master_conn);
 }
 
