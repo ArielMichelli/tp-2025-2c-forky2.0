@@ -268,7 +268,7 @@ void *handle_client_thread(void *arg)
             log_info(
                 logger,
                 string_from_format(
-                    "\x1b[35m## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d\x1b[0m",
+                    "## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d",
                     session->query_path,
                     session->priority,
                     session->query_id,
@@ -306,7 +306,7 @@ void *handle_client_thread(void *arg)
                 t_metadata *m = metadata_create(LOG_CORE);
                 log_info(
                     logger,
-                    "\x1b[35m## Se conecta el Worker. <%u>. Cantidad total de Workers: %d\x1b[0m",
+                    "## Se conecta el Worker. <%u>. Cantidad total de Workers: %d",
                     worker_id,
                     workers_after_increment
                 );
@@ -497,7 +497,7 @@ void *handle_client_thread(void *arg)
                             t_metadata *m = metadata_create(LOG_CORE);
                             log_info(
                                 logger,
-                                "\x1b[35m## Se envía un mensaje de lectura de la Query %u en el Worker %u al Query Control\x1b[0m",
+                                "## Se envía un mensaje de lectura de la Query %u en el Worker %u al Query Control",
                                 query_id,
                                 client->worker_id
                             );
@@ -977,7 +977,7 @@ void *scheduler_priority_thread(void *arg)
                 // Log obligatorio: Asignación de query
                 log_info(
                     logger,
-                    "\x1b[35m## Se envía la Query %u con prioridad %u al Worker %u\x1b[0m",
+                    "## Se envía la Query %u con prioridad %u al Worker %u",
                     highest_priority_query->query_id,
                     highest_priority_query->priority,
                     available_worker->worker_id
@@ -1164,7 +1164,7 @@ void *scheduler_thread(void *arg)
                     // Log obligatorio: Asignación de query
                     log_info(
                         logger,
-                        "\x1b[35m## Se envía la Query %u con prioridad %u al Worker %u\x1b[0m",
+                        "## Se envía la Query %u con prioridad %u al Worker %u",
                         pending_query->query_id,
                         pending_query->priority,
                         available_worker->worker_id
