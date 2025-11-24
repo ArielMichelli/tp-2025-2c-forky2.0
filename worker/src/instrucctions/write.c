@@ -67,13 +67,13 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     // Obtener datos completos de la página desde memoria
     void* datos_pagina = malloc(memoria_worker->tamanio_pagina);
     if (!datos_pagina) {
-        log_error(logger, "[WRITE] [WORKER] Error asignando memoria para enviar página");
+        log_error(logger, "[WRITE] Error asignando memoria para enviar página");
         return;
     }
 
     // Leer la página completa desde memoria del Worker
     if (memoria_leer_pagina(file_tag_original, pagina, 0, datos_pagina, memoria_worker->tamanio_pagina) != 0) {
-        log_error(logger, "[WRITE] [WORKER] Error leyendo página %u para envío", pagina);
+        log_error(logger, "[WRITE] Error leyendo página %u para envío", pagina);
         free(datos_pagina);
         return;
     }
@@ -86,7 +86,7 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     }
 
     free(datos_pagina);
-    log_info(logger, "[WRITE] [WORKER] Escritura completada correctamente — %u bytes escritos y persistidos", len);
+    log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos y persistidos", len);
 }
 
 static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger)
@@ -102,7 +102,7 @@ static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t 
     char *tag = strtok(NULL, ":");
     
     if (!file || !tag) {
-        log_error(logger, "[WRITE] [WORKER] Error parseando File:Tag: %s", file_tag);
+        log_error(logger, "[WRITE] Error parseando File:Tag: %s", file_tag);
         return -1;
     }
 

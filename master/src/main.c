@@ -102,7 +102,7 @@ int main(int argc, char *argv[])
         pthread_t aging_tid;
         t_scheduler_args *aging_args = malloc(sizeof(t_scheduler_args));
         if (!aging_args) {
-            log_error(logger, "Error de memoria al crear aging_args");
+            log_error(logger, "[x] Error de memoria al crear aging_args");
             return EXIT_FAILURE;
         }
         // Copiar los mismos argumentos
@@ -267,13 +267,12 @@ void *handle_client_thread(void *arg)
             }
             log_info(
                 logger,
-                string_from_format(
-                    "## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d",
-                    session->query_path,
-                    session->priority,
-                    session->query_id,
-                    current_workers
-                ));
+                "## Se conecta un Query Control para ejecutar la Query %s con prioridad %u - Id asignado: %u. Nivel multiprocesamiento %d",
+                session->query_path,
+                session->priority,
+                session->query_id,
+                current_workers
+            );
 
             free(query_path);
 
@@ -403,17 +402,14 @@ void *handle_client_thread(void *arg)
                                        result);
                         
                         // Log obligatorio: Finalización de Query
-                        t_metadata *m = metadata_create(LOG_CORE);
-                        logger_info(
+                        log_info(
                             logger,
-                            string_from_format(
-                                "## Se terminó la Query %u en el Worker %u",
-                                completed_session->query_id,
-                                client->worker_id
-                            ),
-                            m
+                            "## Se terminó la Query %u en el Worker %u",
+                            completed_session->query_id,
+                            client->worker_id
                         );
-                        metadata_clear(m);
+                        log_info(logger, "\x1b[32m[✓] Query %u: Resultado enviado al Query Control\x1b[0m",
+                                 completed_session->query_id);
 
                         // Marcar worker como disponible nuevamente
                         if (args->workers_list && args->workers_list_mutex)
@@ -564,18 +560,14 @@ void *handle_client_thread(void *arg)
                                                     "SUCCESS");
                         
                         // Log obligatorio: Finalización de Query
-                        t_metadata *m = metadata_create(LOG_CORE);
-                            logger_info(
-                                logger,
-                                string_from_format(
-                                    "## Se terminó la Query %u en el Worker %u",
-                                    finished_session->query_id,
+                        log_info(
+                            logger,
+                            "## Se terminó la Query %u en el Worker %u",
+                            finished_session->query_id,
                                     client->worker_id
-                                ),
-                                m
-                            );
-                            metadata_clear(m);
-                        
+                        );
+                        log_info(logger, "\x1b[32m[✓] Query %u: Resultado enviado al Query Control\x1b[0m",
+                                 finished_session->query_id);
 
                         // Marcar worker como disponible nuevamente
                         if (args->workers_list && args->workers_list_mutex)
@@ -624,7 +616,7 @@ void *handle_client_thread(void *arg)
             }
         }
 
-        usleep(200000); // 200ms para no saturar CPU
+        // usleep(200000); // 200ms para no saturar CPU
     }
 
     // ===== MANEJO DE DESCONEXIÓN =====
@@ -827,7 +819,7 @@ void *scheduler_priority_thread(void *arg)
 
     while (true)
     {
-        usleep(100000); // 100ms - revisar cada 0.1 segundos
+        // usleep(100000); // 100ms - revisar cada 0.1 segundos
 
         t_query_session *highest_priority_query = NULL;
         t_query_session *active_query_to_evict = NULL;
@@ -982,6 +974,8 @@ void *scheduler_priority_thread(void *arg)
                     highest_priority_query->priority,
                     available_worker->worker_id
                 );
+                log_info(logger, "\x1b[32m[✓] Query %u: Se le asignó al Worker <%u> la ejecución de esta instrucción\x1b[0m",
+                         highest_priority_query->query_id, available_worker->worker_id);
             }
             else
             {
@@ -1105,7 +1099,7 @@ void *scheduler_thread(void *arg)
 
     while (true)
     {
-        usleep(100000); // 100ms - revisar cada 0.1 segundos
+        //usleep(100000); // 100ms - revisar cada 0.1 segundos
 
         // Buscar una query pendiente (is_active=false)
         t_query_session *pending_query = NULL;
@@ -1169,6 +1163,8 @@ void *scheduler_thread(void *arg)
                         pending_query->priority,
                         available_worker->worker_id
                     );
+                    log_info(logger, "\x1b[32m[✓] Query %u: Se le asignó al Worker <%u> la ejecución de esta instrucción\x1b[0m",
+                             pending_query->query_id, available_worker->worker_id);
                 }
                 else
                 {

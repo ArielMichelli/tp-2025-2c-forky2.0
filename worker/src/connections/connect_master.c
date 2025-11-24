@@ -40,9 +40,6 @@ int connect_master_server(t_log *logger, t_config_worker *config, int worker_id)
         uint32_t ack_id = 0;
         if (protocol_recv_worker_register_ack(server, &ack_id) == 0)
         {
-            log_debug(logger,
-                     "[✓] Registro confirmado por el Master. worker_id=%u",
-                     ack_id);
             log_info(logger, "[✓] Handshake exitoso con Master. worker_id=%u", ack_id);
         }
         else
