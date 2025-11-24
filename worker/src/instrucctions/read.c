@@ -131,26 +131,55 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
 // =========================================================
 static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger)
 {
-    uint32_t offset = numero_pagina * memoria_worker->tamanio_pagina;
-    uint32_t size   = memoria_worker->tamanio_pagina;
+    log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u de %s", numero_pagina, file_tag);
 
-    log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u (offset=%u, size=%u)", numero_pagina, offset, size);
-
-    uint8_t op = OP_STORAGE_READ;
-    uint32_t name_len = strlen(file_tag);
-    uint32_t name_len_net = htonl(name_len);
-    uint32_t offset_net   = htonl(offset);
-    uint32_t size_net     = htonl(size);
-
-    if (send(storage_fd, &op, 1, MSG_NOSIGNAL) <= 0 ||
-        send(storage_fd, &name_len_net, 4, MSG_NOSIGNAL) <= 0 ||
-        send(storage_fd, file_tag, name_len, MSG_NOSIGNAL) <= 0 ||
-        send(storage_fd, &offset_net, 4, MSG_NOSIGNAL) <= 0 ||
-        send(storage_fd, &size_net, 4, MSG_NOSIGNAL) <= 0) {
-        log_error(logger, "[READ] [WORKER → STORAGE] Fallo al enviar solicitud de lectura");
+    // Separar file:tag
+    char file_tag_copia[256];
+    strncpy(file_tag_copia, file_tag, sizeof(file_tag_copia) - 1);
+    file_tag_copia[sizeof(file_tag_copia) - 1] = '\0';
+    
+    char *file = strtok(file_tag_copia, ":");
+    char *tag = strtok(NULL, ":");
+    
+    if (!file || !tag) {
+        log_error(logger, "[READ] [WORKER] Error parseando File:Tag: %s", file_tag);
         return -1;
     }
 
+    // NUEVO PROTOCOLO: [OP][file_len][file][tag_len][tag][block_num]
+    uint8_t op = OP_STORAGE_READ;
+    uint32_t file_len = strlen(file);
+    uint32_t tag_len = strlen(tag);
+    uint32_t file_len_net = htonl(file_len);
+    uint32_t tag_len_net = htonl(tag_len);
+    uint32_t block_num_net = htonl(numero_pagina);
+
+    if (send(storage_fd, &op, 1, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Error enviando operación");
+        return -1;
+    }
+
+    // Enviar file
+    if (send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, file, file_len, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Error enviando file");
+        return -1;
+    }
+
+    // Enviar tag
+    if (send(storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) <= 0 ||
+        send(storage_fd, tag, tag_len, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Error enviando tag");
+        return -1;
+    }
+
+    // Enviar número de página/bloque
+    if (send(storage_fd, &block_num_net, 4, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Error enviando número de página");
+        return -1;
+    }
+
+    // Recibir respuesta
     uint8_t response;
     if (recv(storage_fd, &response, 1, MSG_WAITALL) != 1) {
         log_error(logger, "[READ] [STORAGE → WORKER] Error al recibir código de respuesta");
@@ -169,9 +198,8 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
     }
 
     uint32_t data_size = ntohl(data_size_net);
-    if (data_size != size)
-        log_warning(logger, "[READ] [STORAGE → WORKER] Tamaño recibido=%u diferente al esperado=%u", data_size, size);
-
+    // Storage ahora siempre envía block_size (128 bytes)
+    
     void* page_data = malloc(data_size);
     if (!page_data) {
         log_error(logger, "[READ] [WORKER] Fallo al asignar memoria para página recibida");
