@@ -191,7 +191,7 @@ static void *worker_thread(void *arg)
 
             // Escribir el bloque usando storage_write_block
             if (!storage_write_block(storage_ctx, file, tag, block_num, block_buffer, storage_ctx->block_size)) {
-                log_error(STORAGE_LOG, "Error en storage_write_block para %s:%s bloque %u", file, tag, block_num);
+                log_warning(STORAGE_LOG, "[WORKER → STORAGE] storage_write_block rechazó escritura para %s:%s bloque %u", file, tag, block_num);
                 send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
             } else {
                 send(fd, (uint8_t[]){ST_OK}, 1, 0);
