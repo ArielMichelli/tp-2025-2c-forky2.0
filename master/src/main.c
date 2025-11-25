@@ -857,11 +857,33 @@ void *scheduler_priority_thread(void *arg)
             continue;
         }
 
-        // FASE 2: Verificar si hay que desalojar (preemption)
+        // FASE 2: Verificar si hay Workers disponibles PRIMERO
+        t_worker_info *available_worker = NULL;
+        bool has_available_worker = false;
+        
+        if (workers_list && workers_list_mutex)
+        {
+            pthread_mutex_lock(workers_list_mutex);
+            for (int i = 0; i < list_size(workers_list); i++)
+            {
+                t_worker_info *winfo = list_get(workers_list, i);
+                if (winfo && !winfo->is_busy)
+                {
+                    has_available_worker = true;
+                    available_worker = winfo;
+                    // NO marcamos como busy aquí, se marca después si efectivamente se asigna
+                    break;
+                }
+            }
+            pthread_mutex_unlock(workers_list_mutex);
+        }
+
+        // FASE 3: Solo desalojar si NO hay Workers disponibles
         int evict_worker_socket = -1;
         uint32_t evict_query_id = 0;
         
-        if (query_sessions && query_sessions_mutex && workers_list && workers_list_mutex)
+        // Solo considerar desalojo si NO hay workers disponibles
+        if (!has_available_worker && query_sessions && query_sessions_mutex && workers_list && workers_list_mutex)
         {
             pthread_mutex_lock(query_sessions_mutex);
             
@@ -936,11 +958,11 @@ void *scheduler_priority_thread(void *arg)
             }
         }
 
-        // FASE 3: Asignar query más prioritaria a worker disponible
-        t_worker_info *available_worker = NULL;
-
-        if (workers_list && workers_list_mutex)
+        // FASE 4: Asignar query más prioritaria a worker disponible
+        // Si hubo desalojo, buscar nuevamente el worker (que quedó libre)
+        if (!has_available_worker && workers_list && workers_list_mutex)
         {
+            // Si NO había worker disponible al inicio, buscar de nuevo (puede que se liberó uno por desalojo)
             pthread_mutex_lock(workers_list_mutex);
             for (int i = 0; i < list_size(workers_list); i++)
             {
@@ -948,7 +970,6 @@ void *scheduler_priority_thread(void *arg)
                 if (winfo && !winfo->is_busy)
                 {
                     available_worker = winfo;
-                    winfo->is_busy = true; // Marcar como ocupado
                     break;
                 }
             }
@@ -958,6 +979,11 @@ void *scheduler_priority_thread(void *arg)
         // Si hay worker disponible, asignar la query prioritaria
         if (available_worker)
         {
+            // PRIMERO: Marcar el worker como ocupado ANTES de hacer cualquier otra cosa
+            pthread_mutex_lock(workers_list_mutex);
+            available_worker->is_busy = true;
+            pthread_mutex_unlock(workers_list_mutex);
+            
             // CRÍTICO: Revalidar que highest_priority_query sigue siendo válida
             pthread_mutex_lock(query_sessions_mutex);
             
