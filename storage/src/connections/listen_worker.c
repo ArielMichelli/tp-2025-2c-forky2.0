@@ -51,13 +51,15 @@ static void *worker_thread(void *arg)
             uint32_t file_len_net, tag_len_net, block_num_net;
             
             // Leer file
-            if (recv(fd, &file_len_net, 4, 0) <= 0)
+            if (recv(fd, &file_len_net, 4, 0) <= 0) {
                 break;
+            }
             uint32_t file_len = ntohl(file_len_net);
 
             char *file = malloc(file_len + 1);
-            if (!file)
+            if (!file) {
                 break;
+            }
             if (recv_all(fd, file, file_len) < 0)
             {
                 free(file);
@@ -97,13 +99,19 @@ static void *worker_thread(void *arg)
             uint32_t block_num = ntohl(block_num_net);
 
             log_info(STORAGE_LOG, "Worker solicita página/bloque %u del archivo %s:%s", block_num, file, tag);
+            log_debug(STORAGE_LOG, "DEBUG READ: file_len=%u, file='%s', tag_len=%u, tag='%s', block_num=%u", 
+                     file_len, file, tag_len, tag, block_num);
 
             // Leer el bloque específico usando storage_read_block
             char block_buffer[storage_ctx->block_size];
             memset(block_buffer, 0, storage_ctx->block_size);
             
             if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer)) {
-                send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR", file, tag, block_num);
+                ssize_t sent = send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                if (sent <= 0) {
+                    log_error(STORAGE_LOG, "Error enviando ST_ERROR al Worker (errno=%d: %s)", errno, strerror(errno));
+                }
                 free(file);
                 free(tag);
                 continue;
@@ -119,20 +127,22 @@ static void *worker_thread(void *arg)
             free(tag);
         }
 
-        if (op == OP_STORAGE_WRITE)
+        else if (op == OP_STORAGE_WRITE)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_WRITE");
             // === NUEVO PROTOCOLO PAGINACIÓN: [u8 OP_STORAGE_WRITE][u32 file_len][file][u32 tag_len][tag][u32 block_num][block_data]
             uint32_t file_len_net, tag_len_net, block_num_net;
             
             // Leer file
-            if (recv(fd, &file_len_net, 4, 0) <= 0)
+            if (recv(fd, &file_len_net, 4, 0) <= 0) {
                 break;
+            }
             uint32_t file_len = ntohl(file_len_net);
 
             char *file = malloc(file_len + 1);
-            if (!file)
+            if (!file) {
                 break;
+            }
             if (recv_all(fd, file, file_len) < 0)
             {
                 free(file);
@@ -202,7 +212,7 @@ static void *worker_thread(void *arg)
             free(tag);
         }
 
-        if (op == OP_STORAGE_CREATE)
+        else if (op == OP_STORAGE_CREATE)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_CREATE");
             uint32_t f_len_net, t_len_net, size_net;

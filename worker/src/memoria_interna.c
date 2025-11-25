@@ -420,22 +420,34 @@ int memoria_cargar_pagina(t_pagina* pagina) {
     void* direccion = (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
     
     if (memoria_worker->storage_fd > 0) {
-        // Solicitar página al Storage
-        uint32_t offset = pagina->numero_pagina * memoria_worker->tamanio_pagina;
-        uint32_t size = memoria_worker->tamanio_pagina;
+        // NUEVO PROTOCOLO PAGINACIÓN: [OP][file_len][file][tag_len][tag][block_num]
+        // Separar file:tag
+        char file_tag_copy[256];
+        strncpy(file_tag_copy, pagina->file_tag, sizeof(file_tag_copy) - 1);
+        file_tag_copy[sizeof(file_tag_copy) - 1] = '\0';
+        
+        char *file = strtok(file_tag_copy, ":");
+        char *tag = strtok(NULL, ":");
+        
+        if (!file || !tag) {
+            log_error(logger, "[Page Fault] Error parseando file:tag '%s'", pagina->file_tag);
+            return NULL;
+        }
         
         uint8_t op = OP_STORAGE_READ;
-        uint32_t name_len = strlen(pagina->file_tag);
-        uint32_t name_len_net = htonl(name_len);
-        uint32_t offset_net = htonl(offset);
-        uint32_t size_net = htonl(size);
+        uint32_t file_len = strlen(file);
+        uint32_t tag_len = strlen(tag);
+        uint32_t file_len_net = htonl(file_len);
+        uint32_t tag_len_net = htonl(tag_len);
+        uint32_t block_num_net = htonl(pagina->numero_pagina);
         
         // Continua solamente si todos los send son exitosos ==> >0
         if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, pagina->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0) {
+            send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, tag, tag_len, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0) {
             
             uint8_t response; // variable para la respuesta del storage
             if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1 && response == ST_OK) {
@@ -579,24 +591,36 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     if (victima->modificada && memoria_worker->storage_fd > 0) {
         _simular_retardo_memoria();
         
-        // Obtener datos de la página víctima
-        void* datos_victima = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
-        uint32_t offset = victima->numero_pagina * memoria_worker->tamanio_pagina;
-        uint32_t size = memoria_worker->tamanio_pagina;
+        // NUEVO PROTOCOLO PAGINACIÓN: [OP][file_len][file][tag_len][tag][block_num][block_data]
+        // Separar file:tag
+        char file_tag_copy[256];
+        strncpy(file_tag_copy, victima->file_tag, sizeof(file_tag_copy) - 1);
+        file_tag_copy[sizeof(file_tag_copy) - 1] = '\0';
         
-        uint8_t op = OP_STORAGE_WRITE;
-        uint32_t name_len = strlen(victima->file_tag);
-        uint32_t name_len_net = htonl(name_len);
-        uint32_t offset_net = htonl(offset);
-        uint32_t size_net = htonl(size);
+        char *file = strtok(file_tag_copy, ":");
+        char *tag = strtok(NULL, ":");
         
-        // Enviar solicitud de escritura a Storage
-        if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, victima->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, datos_victima, size, MSG_NOSIGNAL) > 0) {
+        if (!file || !tag) {
+            log_error(logger, "[SWAP] Error parseando file:tag '%s'", victima->file_tag);
+        } else {
+            // Obtener datos de la página víctima
+            void* datos_victima = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
+            
+            uint8_t op = OP_STORAGE_WRITE;
+            uint32_t file_len = strlen(file);
+            uint32_t tag_len = strlen(tag);
+            uint32_t file_len_net = htonl(file_len);
+            uint32_t tag_len_net = htonl(tag_len);
+            uint32_t block_num_net = htonl(victima->numero_pagina);
+            
+            // Enviar solicitud de escritura a Storage
+            if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, tag, tag_len, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, datos_victima, memoria_worker->tamanio_pagina, MSG_NOSIGNAL) > 0) {
             
             // Esperar confirmación del Storage
             uint8_t response;
@@ -608,10 +632,11 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
                     log_warning(memoria_worker->logger, "Query %u: Storage reportó error al escribir página %s/%u", 
                                 current_query_id, victima->file_tag, victima->numero_pagina);
                 }
+                }
+            } else {
+                log_warning(memoria_worker->logger, "Query %u: Error al enviar página modificada %s/%u a Storage", 
+                            current_query_id, victima->file_tag, victima->numero_pagina);
             }
-        } else {
-            log_warning(memoria_worker->logger, "Query %u: Error al enviar página modificada %s/%u a Storage", 
-                        current_query_id, victima->file_tag, victima->numero_pagina);
         }
     }
     
@@ -634,21 +659,32 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     void* direccion = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
     
     if (memoria_worker->storage_fd > 0) {
-        // Solicitar nueva página al Storage
-        uint32_t offset = nueva_pagina->numero_pagina * memoria_worker->tamanio_pagina;
-        uint32_t size = memoria_worker->tamanio_pagina;
+        // NUEVO PROTOCOLO PAGINACIÓN: [OP][file_len][file][tag_len][tag][block_num]
+        // Separar file:tag
+        char file_tag_copy2[256];
+        strncpy(file_tag_copy2, nueva_pagina->file_tag, sizeof(file_tag_copy2) - 1);
+        file_tag_copy2[sizeof(file_tag_copy2) - 1] = '\0';
         
-        uint8_t op = OP_STORAGE_READ;
-        uint32_t name_len = strlen(nueva_pagina->file_tag);
-        uint32_t name_len_net = htonl(name_len);
-        uint32_t offset_net = htonl(offset);
-        uint32_t size_net = htonl(size);
+        char *file = strtok(file_tag_copy2, ":");
+        char *tag = strtok(NULL, ":");
         
-        if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, nueva_pagina->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(memoria_worker->storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0) {
+        if (!file || !tag) {
+            log_error(logger, "[SWAP] Error parseando file:tag '%s' para nueva página", nueva_pagina->file_tag);
+            memset(direccion, 0, memoria_worker->tamanio_pagina);
+        } else {
+            uint8_t op = OP_STORAGE_READ;
+            uint32_t file_len = strlen(file);
+            uint32_t tag_len = strlen(tag);
+            uint32_t file_len_net = htonl(file_len);
+            uint32_t tag_len_net = htonl(tag_len);
+            uint32_t block_num_net = htonl(nueva_pagina->numero_pagina);
+            
+            if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, tag, tag_len, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0) {
             
             uint8_t response;
             if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1 && response == ST_OK) {
@@ -666,11 +702,12 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
                 } else {
                     memset(direccion, 0, memoria_worker->tamanio_pagina);
                 }
+                } else {
+                    memset(direccion, 0, memoria_worker->tamanio_pagina);
+                }
             } else {
                 memset(direccion, 0, memoria_worker->tamanio_pagina);
             }
-        } else {
-            memset(direccion, 0, memoria_worker->tamanio_pagina);
         }
     } else {
         memset(direccion, 0, memoria_worker->tamanio_pagina);

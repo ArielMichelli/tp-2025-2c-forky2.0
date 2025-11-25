@@ -82,9 +82,9 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",
                      query_id, instrucciones[i]);
 
-            log_debug(logger, "=================================================================");
-            log_debug(logger, "## Query %u: EJECUCIÓN FINALIZADA EXITOSAMENTE", query_id);
-            log_debug(logger, "=================================================================");
+            log_info(logger, "\x1b[1;36m╔══════════════════════════════════════════════╗\x1b[0m");
+            log_info(logger, "\x1b[1;36m║       QUERY %u FINALIZADA EXITOSAMENTE        ║\x1b[0m", query_id);
+            log_info(logger, "\x1b[1;36m╚══════════════════════════════════════════════╝\x1b[0m");
 
             log_info(logger, "[WORKER] Enviando OP_WORKER_QUERY_FINISHED (0x%02X) al Master por socket %d, query_id=%u",
                      OP_WORKER_QUERY_FINISHED, master_fd, query_id);
@@ -92,7 +92,8 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
                 log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
             } else {
-                log_info(logger, "\x1b[32m[WORKER] Query %u finalizada - Notificación enviada al Master\x1b[0m", query_id);
+                log_info(logger, "\x1b[1;32m✓ Query %u finalizada - Notificación enviada al Master\x1b[0m", query_id);
+                log_info(logger, "\x1b[1;33m⚡ WORKER DISPONIBLE PARA ATENDER MÁS QUERIES ⚡\x1b[0m");
             }
 
             goto query_finished;

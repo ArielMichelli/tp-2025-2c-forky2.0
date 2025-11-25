@@ -49,23 +49,36 @@ void execute_flush(const char *instruccion, t_log *logger, int storage_fd)
             continue;
         }
         
-        // Preparar solicitud de escritura a Storage
-        uint32_t offset = pagina->numero_pagina * memoria_worker->tamanio_pagina;
-        uint32_t size = memoria_worker->tamanio_pagina;
+        // NUEVO PROTOCOLO PAGINACIÓN: [OP][file_len][file][tag_len][tag][block_num][block_data]
+        // Separar file:tag
+        char file_tag_copy[256];
+        strncpy(file_tag_copy, file_tag, sizeof(file_tag_copy) - 1);
+        file_tag_copy[sizeof(file_tag_copy) - 1] = '\0';
+        
+        char *file = strtok(file_tag_copy, ":");
+        char *tag = strtok(NULL, ":");
+        
+        if (!file || !tag) {
+            log_error(logger, "[FLUSH] Error parseando file:tag '%s'", file_tag);
+            paginas_fallidas++;
+            continue;
+        }
         
         uint8_t op = OP_STORAGE_WRITE;
-        uint32_t name_len = strlen(file_tag);
-        uint32_t name_len_net = htonl(name_len);
-        uint32_t offset_net = htonl(offset);
-        uint32_t size_net = htonl(size);
+        uint32_t file_len = strlen(file);
+        uint32_t tag_len = strlen(tag);
+        uint32_t file_len_net = htonl(file_len);
+        uint32_t tag_len_net = htonl(tag_len);
+        uint32_t block_num_net = htonl(pagina->numero_pagina);
         
         // Enviar solicitud de escritura a Storage
         if (send(storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
-            send(storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(storage_fd, file_tag, name_len, MSG_NOSIGNAL) > 0 &&
-            send(storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0 &&
-            send(storage_fd, datos_pagina, size, MSG_NOSIGNAL) > 0) {
+            send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, tag, tag_len, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, datos_pagina, memoria_worker->tamanio_pagina, MSG_NOSIGNAL) > 0) {
             
             // Esperar confirmación del Storage
             uint8_t response;
@@ -151,23 +164,35 @@ void flush_all_modified_pages(t_log *logger, int storage_fd)
                 continue;
             }
             
-            // Preparar solicitud de escritura a Storage
-            uint32_t offset = pagina->numero_pagina * memoria_worker->tamanio_pagina;
-            uint32_t size = memoria_worker->tamanio_pagina;
+            // NUEVO PROTOCOLO PAGINACIÓN: [OP][file_len][file][tag_len][tag][block_num][block_data]
+            // Separar file:tag
+            char file_tag_copy2[256];
+            strncpy(file_tag_copy2, tabla->file_tag, sizeof(file_tag_copy2) - 1);
+            file_tag_copy2[sizeof(file_tag_copy2) - 1] = '\0';
+            
+            char *file = strtok(file_tag_copy2, ":");
+            char *tag = strtok(NULL, ":");
+            
+            if (!file || !tag) {
+                log_error(logger, "[FLUSH ALL] Error parseando file:tag '%s'", tabla->file_tag);
+                continue;
+            }
             
             uint8_t op = OP_STORAGE_WRITE;
-            uint32_t name_len = strlen(tabla->file_tag);
-            uint32_t name_len_net = htonl(name_len);
-            uint32_t offset_net = htonl(offset);
-            uint32_t size_net = htonl(size);
+            uint32_t file_len = strlen(file);
+            uint32_t tag_len = strlen(tag);
+            uint32_t file_len_net = htonl(file_len);
+            uint32_t tag_len_net = htonl(tag_len);
+            uint32_t block_num_net = htonl(pagina->numero_pagina);
             
             // Enviar solicitud de escritura a Storage
             if (send(storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
-                send(storage_fd, &name_len_net, 4, MSG_NOSIGNAL) > 0 &&
-                send(storage_fd, tabla->file_tag, name_len, MSG_NOSIGNAL) > 0 &&
-                send(storage_fd, &offset_net, 4, MSG_NOSIGNAL) > 0 &&
-                send(storage_fd, &size_net, 4, MSG_NOSIGNAL) > 0 &&
-                send(storage_fd, datos_pagina, size, MSG_NOSIGNAL) > 0) {
+                send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, tag, tag_len, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, datos_pagina, memoria_worker->tamanio_pagina, MSG_NOSIGNAL) > 0) {
                 
                 // Esperar confirmación del Storage
                 uint8_t response;
