@@ -81,8 +81,8 @@ t_file_tag_metadata* read_metadata(const char* punto_montaje, const char* file_n
     
     t_config* config = config_create(metadata_path);
     if (!config) {
-        log_error(logger, "Error al leer metadata.config de %s/%s", file_name, tag_name);
-        return NULL;
+        log_warning(logger,"[STORAGE] metadata.config no existe todavía para %s/%s (WORK_IN_PROGRESS)",file_name, tag_name);
+    return NULL;
     }
     
     t_file_tag_metadata* metadata = malloc(sizeof(t_file_tag_metadata));
@@ -199,7 +199,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
     
     // Verificar si el bloque físico existe
     if (access(physical_path, F_OK) != 0) {
-        log_error(logger, "Bloque físico %u no existe", physical_block_num);
+        log_error(logger, "Error: Bloque físico %u no existe en %s", physical_block_num, physical_path);
         return false;
     }
     
@@ -208,7 +208,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
     
     // Crear hard link
     if (link(physical_path, logical_path) != 0) {
-        log_error(logger, "Error al crear hard link: %s", strerror(errno));
+        log_error(logger, "Error al crear hard link %s -> %s: %s", logical_path, physical_path, strerror(errno));
         return false;
     }
     
@@ -228,8 +228,14 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
              "%s/files/%s/%s/logical_blocks/%06u.dat",
              punto_montaje, file_name, tag_name, logical_block_num);
     
+    // Verificar si el hard link existe antes de intentar eliminarlo
+    if (access(logical_path, F_OK) != 0) {
+        log_warning(logger, "Hard link %s no existe, no se puede eliminar", logical_path);
+        return true; // No es un error crítico
+    }
+
     if (unlink(logical_path) != 0) {
-        log_error(logger, "Error al eliminar hard link: %s", strerror(errno));
+        log_error(logger, "Error al eliminar hard link %s: %s", logical_path, strerror(errno));
         return false;
     }
     

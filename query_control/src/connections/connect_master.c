@@ -7,13 +7,13 @@ int connect_master_server(t_log *logger, t_config_query_control *config)
 {
     if (!logger)
     {
-        fprintf(stderr, "[SYSTEM] Logger no inicializado.\n");
+        fprintf(stderr, "[x] Logger no inicializado.\n");
         return -1;
     }
 
     if (!config)
     {
-        log_error(logger, "[SYSTEM] No se recibió una configuración válida para conectar al Master.");
+        log_error(logger, "[x] No se recibió una configuración válida para conectar al Master.");
         return -1;
     }
 
@@ -23,7 +23,7 @@ int connect_master_server(t_log *logger, t_config_query_control *config)
 
     if (server < 0)
     {
-        log_error(logger, "[SYSTEM] Fallo al intentar conectar con el Master. IP: <%s>, Puerto: <%d>", config->ip_master, config->puerto_master);
+        log_error(logger, "[x] Fallo al conectar con el Master. <%s:%d>", config->ip_master, config->puerto_master);
         return -1;
     }
 
@@ -96,7 +96,7 @@ void process_result(t_log* logger, int socket_fd, uint8_t op_code, char** out_fi
             // Mensaje final de resultado (SUCCESS, ERROR, etc.)
             if (protocol_recv_query_result(socket_fd, &query_id, &contenido) > 0) {
                 // Este es el mensaje de finalización de la query
-                log_info(logger, "[QUERY] Resultado final recibido: %s", contenido);
+                // log_info(logger, "[✓] Resultado final recibido: %s", contenido);
                 
                 // Guardar como motivo de finalización
                 *out_final_reason = strdup(contenido);
@@ -116,7 +116,7 @@ void process_result(t_log* logger, int socket_fd, uint8_t op_code, char** out_fi
 void disconnect_master_server(t_log *logger, int master_conn)
 {
     if (master_conn < 0) {
-        log_warning(logger, " (MASTER): Conexión inválida o ya cerrada.");
+        log_warning(logger, "[x] Conexión inválida o ya cerrada.");
         return;
     }
     destroy_connection(logger, &master_conn);

@@ -19,14 +19,14 @@ int connect_storage_server(t_log *logger, t_config_worker *config)
     if (server < 0)
     {
         log_error(logger,
-                  "[SOCKET] Error al conectar con Storage. host=%s puerto=%d",
+                  "[x] Error al conectar con Storage. host=%s puerto=%d",
                   config->ip_storage,
                   config->puerto_storage);
         return -1;
     }
 
     log_debug(logger,
-             "[SOCKET] Conectado exitosamente al Storage. host=%s puerto=%d",
+             "[✓] Conectado exitosamente al Storage. <%s:%d>",
              config->ip_storage,
              config->puerto_storage);
 
@@ -38,7 +38,7 @@ void disconnect_storage_server(t_log *logger, int storage_conn)
     if (storage_conn < 0)
     {
         log_warning(logger,
-                    "[SOCKET] Conexión inválida o ya cerrada. storage_conn=%d",
+                    "[!] Conexión inválida o ya cerrada. storage_conn=%d",
                     storage_conn);
         return;
     }

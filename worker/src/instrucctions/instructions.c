@@ -1,6 +1,7 @@
 #include "./instructions.h"
 #include <sys/select.h>
 #include <unistd.h>
+#include <ctype.h>
 
 // Declaración estática de función auxiliar
 static t_inst_tipo identificar_instruccion(const char *linea);
@@ -15,7 +16,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
     char **instrucciones = leer_script(config->path_scripts, path);
     if (!instrucciones)
     {
-        log_error(logger, "[PROCESS] [WORKER] No se pudo abrir el script — path=%s", path);
+        log_error(logger, "[x] No se pudo abrir el script, Path=%s", path);
         return;
     }
 
@@ -31,7 +32,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
         if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
         {
             flush_all_modified_pages(logger, storage_fd);
-            log_info(logger, "\x1b[35m## Query %u: Desalojada por pedido del Master\x1b[0m", query_id);
+            log_info(logger, "\x1b[35m## Query <%u>: Desalojada por pedido del Master\x1b[0m", query_id);
             break;
         }
 
@@ -48,7 +49,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             tipo == INST_DELETE   ? "DELETE"   :
             tipo == INST_END      ? "END"      : "UNKNOWN";
 
-        log_info(logger, "\x1b[35m## Query %u: FETCH - Program Counter: %u - %s\x1b[0m",
+        log_info(logger, "\x1b[35m## Query <%u>: FETCH - Program Counter: <%u> - <%s>\x1b[0m",
                  query_id, i, instrucciones[i]);
 
         switch (tipo)
@@ -60,7 +61,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             execute_truncate(instrucciones[i], logger, storage_fd);
             break;
         case INST_WRITE:
-            execute_write(instrucciones[i], logger);
+            execute_write(instrucciones[i], logger, storage_fd);
             break;
         case INST_READ:
             execute_read(instrucciones[i], logger, storage_fd, master_fd);
@@ -78,7 +79,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             execute_delete(instrucciones[i], logger, storage_fd);
             break;
         case INST_END:
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",
                      query_id, instrucciones[i]);
 
             log_debug(logger, "=================================================================");
@@ -91,18 +92,18 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
                 log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
             } else {
-                log_info(logger, "[WORKER] Query %u finalizada - Notificación enviada al Master", query_id);
+                log_info(logger, "\x1b[32m[WORKER] Query %u finalizada - Notificación enviada al Master\x1b[0m", query_id);
             }
 
             goto query_finished;
         default:
-            log_warning(logger, "[PROCESS] [WORKER] Instrucción desconocida — pc=%u texto=%s",
+            log_warning(logger, "[x] Instrucción desconocida PC=%u, Texto=%s",
                         i, instrucciones[i]);
             break;
         }
 
         if (tipo != INST_END && tipo != INST_UNK) {
-            log_info(logger, "\x1b[35m## Query %u: - Instrucción realizada: %s\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",
                      query_id, nombre);
         }
     }

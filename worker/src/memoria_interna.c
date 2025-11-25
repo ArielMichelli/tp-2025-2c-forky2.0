@@ -235,7 +235,7 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
     if (tamanio > 16) strcat(valor_hex, "...");
     
     uint32_t dir_fisica = pagina->marco * memoria_worker->tamanio_pagina + offset;
-    log_info(logger, "\x1b[35mQuery %u: Acción: LEER - Dirección Física: %u - Valor: \"%s\" (%s)\x1b[0m", 
+    log_info(logger, "\x1b[35m## Query <%u>: Acción: LEER - Dirección Física: <%u> - Valor: \"%s\" (%s)\x1b[0m", 
              current_query_id, dir_fisica, valor_ascii, valor_hex);
     
     pthread_mutex_unlock(&memoria_worker->mutex_memoria);
@@ -281,7 +281,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
         char *tag = strtok(NULL, ":");
         
         if (file && tag) {
-            log_info(logger, "\x1b[35mQuery %u: - Page Fault - File: %s - Tag: %s - Pagina: %u\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Page Fault - File: %s - Tag: %s - Pagina: %u\x1b[0m",
                      current_query_id, file, tag, numero_pagina);
         }
         
@@ -326,7 +326,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
     if (tamanio > 16) strcat(valor_hex, "...");
     
     uint32_t dir_fisica = pagina->marco * memoria_worker->tamanio_pagina + offset;
-    log_info(logger, "\x1b[35mQuery %u: Acción: ESCRIBIR - Dirección Física: %u - Valor: \"%s\" (%s)\x1b[0m", 
+    log_info(logger, "\x1b[35m## Query <%u>: Acción: ESCRIBIR - Dirección Física: <%u> - Valor: \"%s\" (%s)\x1b[0m",
              current_query_id, dir_fisica, valor_ascii, valor_hex);
     
     pthread_mutex_unlock(&memoria_worker->mutex_memoria);
@@ -620,7 +620,7 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     victima->marco = 0;
     
     // Log obligatorio de reemplazo
-    log_info(logger, "\x1b[35m## Query %u: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
+    log_info(logger, "\x1b[35m## Query <%u>: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
              current_query_id, 
              victima->file_tag, victima->numero_pagina,
              nueva_pagina->file_tag, nueva_pagina->numero_pagina);

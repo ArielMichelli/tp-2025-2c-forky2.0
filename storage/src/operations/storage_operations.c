@@ -498,8 +498,8 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     uint32_t target_physical_block = current_physical_block;
     
     if (st.st_nlink > 1) {
-        // Hay múltiples referencias, necesitamos un nuevo bloque físico
-        // Usar reservar_bloque_libre()
+        // Hay múltiples referencias, necesitamos un nuevo bloque físico (Copy-on-Write)
+
         int32_t new_block = reservar_bloque_libre(ctx->bitmap);
         if (new_block < 0) {
             log_error(ctx->logger, "Error: No hay bloques libres disponibles para Copy-on-Write");
@@ -509,19 +509,50 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
         
         target_physical_block = (uint32_t)new_block;
         
+        // Crear el archivo del nuevo bloque físico copiando el contenido original
+        char new_block_path[512];
+        snprintf(new_block_path, sizeof(new_block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, target_physical_block);
+        
+        // Copiar contenido del bloque original al nuevo
+        FILE* src = fopen(block_path, "rb");
+        FILE* dst = fopen(new_block_path, "wb");
+        if (!src || !dst) {
+            log_error(ctx->logger, "Error al crear nuevo bloque físico para CoW: %s", strerror(errno));
+            if (src) fclose(src);
+            if (dst) fclose(dst);
+            liberar_bloque(ctx->bitmap, target_physical_block);
+            file_metadata_destroy(metadata);
+            return false;
+        }
+        
+        // Copiar datos
+        char buffer[4096];
+        size_t bytes_read;
+        while ((bytes_read = fread(buffer, 1, sizeof(buffer), src)) > 0) {
+            fwrite(buffer, 1, bytes_read, dst);
+        }
+        
+        fclose(src);
+        fclose(dst);
+
         // Eliminar hard link anterior
         remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, current_physical_block, ctx->logger);
         
         // Crear nuevo hard link
         if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, target_physical_block, ctx->logger)) {
-            liberar_bloque(ctx->bitmap, target_physical_block); // Si falla, liberar el bloque reservado
+            log_error(ctx->logger, "Error al crear hard link para nuevo bloque");
+            liberar_bloque(ctx->bitmap, target_physical_block);
             file_metadata_destroy(metadata);
             return false;
         }
         
         // Actualizar metadata
         *physical_block_ptr = target_physical_block;
-        write_metadata(metadata, ctx->logger);
+        if (!write_metadata(metadata, ctx->logger)) {
+            log_error(ctx->logger, "Error al actualizar metadata después de CoW");
+            file_metadata_destroy(metadata);
+            return false;
+        }
         
         log_info(ctx->logger, "CoW aplicado: nuevo bloque físico %u asignado", target_physical_block);
     }

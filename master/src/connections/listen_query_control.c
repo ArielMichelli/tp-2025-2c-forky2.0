@@ -40,7 +40,7 @@ t_client_connection* accept_query_controls_client(t_log *logger, int server_sock
     t_metadata *meta = metadata_create(LOG_SOCKET);
     metadata_add(meta, "id", string_from_format("%d", cliente->client_id));
     metadata_add(meta, "socket", string_from_format("%d", cliente->socket_conn));
-    logger_info(logger, "Nuevo cliente fue \x1b[32mConectado exitosamente!\x1b[0m.", meta);
+    // logger_info(logger, "Nuevo cliente fue \x1b[32mConectado exitosamente!\x1b[0m.", meta);
     metadata_clear(meta);
 
     return cliente;
