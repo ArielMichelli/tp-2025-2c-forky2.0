@@ -7,21 +7,23 @@
 static t_inst_tipo identificar_instruccion(const char *linea);
 static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_log *logger);
 
-void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
-                    int storage_fd, int master_fd,
-                    t_log *logger, t_config_worker *config,
-                    uint32_t id_worker)
+int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
+                   int storage_fd, int master_fd,
+                   t_log *logger, t_config_worker *config,
+                   uint32_t id_worker)
 {
     // Lectura del script
     char **instrucciones = leer_script(config->path_scripts, path);
     if (!instrucciones)
     {
         log_error(logger, "[x] No se pudo abrir el script, Path=%s", path);
-        return;
+        return -1;
     }
 
     // Setear query_id global para logs de memoria
     current_query_id = query_id;
+
+    int resultado = 0; // 0=OK, 1=Desalojada, -1=Error
 
     // Ejecución secuencial: comenzar desde el PC guardado
     for (uint32_t i = *pc; instrucciones[i]; ++i)
@@ -33,6 +35,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
         {
             flush_all_modified_pages(logger, storage_fd);
             log_info(logger, "\x1b[35m## Query <%u>: Desalojada por pedido del Master\x1b[0m", query_id);
+            resultado = 1; // Desalojada
             break;
         }
 
@@ -123,6 +126,7 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
 query_finished:
     free(instrucciones[0]);
     free(instrucciones);
+    return resultado;
 }
 
 

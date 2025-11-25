@@ -113,9 +113,16 @@ int main(int argc, char *argv[])
             log_info(logger, "\x1b[35m## Query <%u>: Se recibe la Query. El path de operaciones es: <%s>\x1b[0m", query_id, received_path);
 
             // Ejecutar la tarea pasando Storage y Master
-            ejecutar_tarea(query_id, received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
+            int exec_result = ejecutar_tarea(query_id, received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
 
             free(received_path);
+
+            // Si la query fue desalojada (1), el Worker debe continuar esperando nuevas queries
+            if (exec_result == 1) {
+                log_info(logger, "\x1b[1;33m⚡ WORKER DISPONIBLE DESPUÉS DE DESALOJO - Esperando nuevas queries...\x1b[0m");
+                continue; // Volver al inicio del loop, esperar nueva query
+            }
+            // Si hubo error (-1) o finalizó OK (0), continúa normalmente
         }
         else
         {

@@ -69,12 +69,30 @@ void* check_connections_thread(void* arg) {
     pthread_mutex_t* query_sessions_mutex = args->query_sessions_mutex;
 
     while (true) {
-        usleep(500000); // 0.5s
+        usleep(2000000); // 2 segundos - dar más tiempo antes de verificar
 
         pthread_mutex_lock(&clientes_mutex);
         for (int i = 0; i < list_size(clientes); i++) {
             t_client_connection* cliente = list_get(clientes, i);
-            if (!is_connection_active(logger, cliente->socket_conn)) {
+            
+            // Para Workers, ser más tolerante: verificar múltiples veces antes de considerar desconectado
+            bool really_disconnected = false;
+            if (cliente->type == CLIENT_TYPE_WORKER) {
+                // Verificar 3 veces con pequeño intervalo
+                int disconnected_count = 0;
+                for (int check = 0; check < 3; check++) {
+                    if (!is_connection_active(logger, cliente->socket_conn)) {
+                        disconnected_count++;
+                    }
+                    if (check < 2) usleep(100000); // 100ms entre checks
+                }
+                really_disconnected = (disconnected_count >= 2); // 2 de 3 checks fallaron
+            } else {
+                // Para Query Controls, una sola verificación es suficiente
+                really_disconnected = !is_connection_active(logger, cliente->socket_conn);
+            }
+            
+            if (really_disconnected) {
                 // Si era un Worker, decrementar el contador y remover de workers_list
                 if (cliente->type == CLIENT_TYPE_WORKER && worker_count && worker_count_mutex) {
                     // Buscar si este Worker tenía una query activa

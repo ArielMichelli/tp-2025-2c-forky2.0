@@ -195,23 +195,26 @@ bool is_connection_active(t_log *logger, int socket_fd)
     if (socket_fd < 0) return false;
 
     char buf[1];
-    int result = recv(socket_fd, buf, sizeof(buf), MSG_DONTWAIT);
+    // Usar MSG_PEEK para NO consumir datos del buffer
+    int result = recv(socket_fd, buf, sizeof(buf), MSG_PEEK | MSG_DONTWAIT);
 
     if (result == 0) {
-        // Cliente cerró conexión
+        // Cliente cerró conexión limpiamente (EOF)
+        log_debug(logger, "[SOCKET] Socket %d: Conexión cerrada por el cliente (EOF)", socket_fd);
         return false;
     } else if (result < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            // No hay datos, conexión sigue activa
+            // No hay datos disponibles, pero la conexión está activa
             return true;
         } else {
-            // Error de socket
-            log_warning(logger, "Socket error en cliente %d: %s", socket_fd, strerror(errno));
+            // Error real de socket (ECONNRESET, EPIPE, etc.)
+            log_warning(logger, "[SOCKET] Socket %d error: %s", socket_fd, strerror(errno));
             return false;
         }
     }
 
-    // Si hay datos, los descartamos (no los estamos procesando aún)
+    // Si hay datos disponibles (result > 0), la conexión está activa
+    // Los datos NO se consumen gracias a MSG_PEEK
     return true;
 }
 
