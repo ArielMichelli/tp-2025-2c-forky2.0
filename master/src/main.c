@@ -823,7 +823,7 @@ void *scheduler_priority_thread(void *arg)
 
     while (true)
     {
-        // usleep(100000); // 100ms - revisar cada 0.1 segundos
+        usleep(100000); // 100ms - dar más tiempo a threads de mensajes
 
         t_query_session *highest_priority_query = NULL;
         t_query_session *active_query_to_evict = NULL;
@@ -1155,7 +1155,7 @@ void *scheduler_thread(void *arg)
 
     while (true)
     {
-        //usleep(100000); // 100ms - revisar cada 0.1 segundos
+        usleep(100000); // 100ms - dar más tiempo a threads de mensajes
 
         // Buscar una query pendiente (is_active=false)
         t_query_session *pending_query = NULL;
@@ -1175,60 +1175,72 @@ void *scheduler_thread(void *arg)
             pthread_mutex_unlock(query_sessions_mutex);
         }
 
-        // Si hay query pendiente, buscar worker disponible
-        if (pending_query)
+        // Si NO hay query pendiente, continuar
+        if (!pending_query)
         {
-            t_worker_info *available_worker = NULL;
+            continue;
+        }
+        
+        // Si hay query pendiente, buscar worker disponible
+        t_worker_info *available_worker = NULL;
 
-            if (workers_list && workers_list_mutex)
+        if (workers_list && workers_list_mutex)
+        {
+            pthread_mutex_lock(workers_list_mutex);
+            for (int i = 0; i < list_size(workers_list); i++)
             {
-                pthread_mutex_lock(workers_list_mutex);
-                for (int i = 0; i < list_size(workers_list); i++)
+                t_worker_info *winfo = list_get(workers_list, i);
+                if (winfo && !winfo->is_busy)
                 {
-                    t_worker_info *winfo = list_get(workers_list, i);
-                    if (winfo && !winfo->is_busy)
-                    {
-                        available_worker = winfo;
-                        winfo->is_busy = true; // Marcar como ocupado
-                        break;                 // FIFO: tomamos el primer worker disponible
-                    }
+                    available_worker = winfo;
+                    winfo->is_busy = true; // Marcar como ocupado
+                    break;                 // FIFO: tomamos el primer worker disponible
                 }
+            }
+            pthread_mutex_unlock(workers_list_mutex);
+        }
+
+        // Si hay worker disponible, asignar la query
+        if (available_worker)
+        {
+            // Asignar query al worker
+            if (protocol_send_master_path(available_worker->socket_conn,
+                                          pending_query->query_id,
+                                          pending_query->query_path,
+                                          pending_query->pc) == 0)
+            {
+                // Marcar query como activa
+                pthread_mutex_lock(query_sessions_mutex);
+                pending_query->is_active = true;
+                pending_query->worker_socket = available_worker->socket_conn;
+                pthread_mutex_unlock(query_sessions_mutex);
+
+                // Log obligatorio: Asignación de query
+                log_info(
+                    logger,
+                    "## Se envía la Query %u con prioridad %u al Worker %u",
+                    pending_query->query_id,
+                    pending_query->priority,
+                    available_worker->worker_id
+                );
+                log_info(logger, "\x1b[32m[✓] Query %u: Se le asignó al Worker <%u> la ejecución de esta instrucción\x1b[0m",
+                         pending_query->query_id, available_worker->worker_id);
+            }
+            else
+            {
+                // Si falla el envío, liberar el worker
+                pthread_mutex_lock(workers_list_mutex);
+                available_worker->is_busy = false;
                 pthread_mutex_unlock(workers_list_mutex);
             }
-
-            // Si hay worker disponible, asignar la query
-            if (available_worker)
-            {
-                // Asignar query al worker
-                if (protocol_send_master_path(available_worker->socket_conn,
-                                              pending_query->query_id,
-                                              pending_query->query_path,
-                                              pending_query->pc) == 0)
-                {
-                    // Marcar query como activa
-                    pthread_mutex_lock(query_sessions_mutex);
-                    pending_query->is_active = true;
-                    pending_query->worker_socket = available_worker->socket_conn;
-                    pthread_mutex_unlock(query_sessions_mutex);
-
-                    // Log obligatorio: Asignación de query
-                    log_info(
-                        logger,
-                        "## Se envía la Query %u con prioridad %u al Worker %u",
-                        pending_query->query_id,
-                        pending_query->priority,
-                        available_worker->worker_id
-                    );
-                    log_info(logger, "\x1b[32m[✓] Query %u: Se le asignó al Worker <%u> la ejecución de esta instrucción\x1b[0m",
-                             pending_query->query_id, available_worker->worker_id);
-                }
-                else
-                {
-                    // Si falla el envío, liberar el worker
-                    pthread_mutex_lock(workers_list_mutex);
-                    available_worker->is_busy = false;
-                    pthread_mutex_unlock(workers_list_mutex);
-                }
+        }
+        else
+        {
+            // Hay query pendiente pero no hay workers disponibles
+            static uint32_t last_logged_query = 0;
+            if (last_logged_query != pending_query->query_id) {
+                log_debug(logger, "[SCHEDULER FIFO] Query %u está esperando un Worker disponible...", pending_query->query_id);
+                last_logged_query = pending_query->query_id;
             }
         }
     }

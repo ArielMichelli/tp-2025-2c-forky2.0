@@ -24,7 +24,7 @@ char** leer_script(const char* path_scripts, const char* nombre_instruccion);
 void execute_create(const char *instruccion, t_log *logger, int storage_fd);
 void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
 void execute_write(const char *instruccion, t_log *logger, int storage_fd);
-void execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd);
+int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd);
 void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
 void execute_commit(const char *instruccion, t_log *logger, int storage_fd);
 void execute_tag(const char *instruccion, t_log *logger, int storage_fd);

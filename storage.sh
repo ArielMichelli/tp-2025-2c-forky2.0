@@ -12,7 +12,7 @@ CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
 # Parámetros por defecto para Storage
-CONFIG_FILE="storage-fast.config"
+CONFIG_FILE="storage.config"
 
 # Directorio del módulo Storage
 STORAGE_DIR="/home/utnso/tp-2025-2c-Forky-2.0/storage"

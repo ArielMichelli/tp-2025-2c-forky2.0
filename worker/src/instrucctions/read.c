@@ -16,7 +16,7 @@
 static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger);
 static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger);
 
-void execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd)
+int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd)
 {
     // ========================
     // 🧩 Parseo de instrucción
@@ -32,14 +32,14 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
 
     if (!file_tag || !dir_str || !size_str) {
         log_error(logger, "[READ] [WORKER] Error de sintaxis — Formato esperado: READ <File:Tag> <DirBase> <Size>");
-        return;
+        return -1;
     }
 
     char *file = strtok(file_tag, ":");
     char *tag  = strtok(NULL, ":");
     if (!file || !tag) {
         log_error(logger, "[READ] [WORKER] Error de sintaxis — Formato de File:Tag inválido");
-        return;
+        return -1;
     }
 
     uint32_t dir_base = (uint32_t)atoi(dir_str);
@@ -53,7 +53,7 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
     void* buffer = malloc(size);
     if (!buffer) {
         log_error(logger, "[READ] [WORKER] Fallo al asignar memoria para buffer de lectura");
-        return;
+        return -1;
     }
 
     char file_tag_completo[256];
@@ -85,7 +85,7 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
             if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger) != 0) {
                 log_error(logger, "[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage", numero_pagina);
                 free(buffer);
-                return;
+                return -1;
             }
 
             resultado_lectura = memoria_leer_pagina(
@@ -99,7 +99,7 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
             if (resultado_lectura != 0) {
                 log_error(logger, "[READ] [WORKER] Fallo al leer página %u incluso tras cargarla desde Storage", numero_pagina);
                 free(buffer);
-                return;
+                return -1;
             }
         }
 
@@ -116,7 +116,7 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
     if (protocol_send_worker_read_result(master_fd, query_id, file_tag_completo, buffer, size) < 0) {
         log_error(logger, "[READ] [WORKER → MASTER] Error al enviar resultado de lectura al Master");
         free(buffer);
-        return;
+        return -1;
     }
 
     log_info(logger, "[READ] [WORKER → MASTER] Resultado enviado correctamente — %u bytes", size);
@@ -124,6 +124,7 @@ void execute_read(const char *instruccion, t_log *logger, int storage_fd, int ma
     log_debug(logger, "[READ] [WORKER] Datos leídos: %.50s%s", (char*)buffer, size > 50 ? "..." : "");
 
     free(buffer);
+    return 0;
 }
 
 // =========================================================

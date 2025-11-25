@@ -64,7 +64,18 @@ void ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             execute_write(instrucciones[i], logger, storage_fd);
             break;
         case INST_READ:
-            execute_read(instrucciones[i], logger, storage_fd, master_fd);
+            if (execute_read(instrucciones[i], logger, storage_fd, master_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: READ falló - Terminando query\x1b[0m", query_id);
+                
+                // Notificar al Master que la query finalizó con error
+                if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - Notificación enviada al Master\x1b[0m", query_id);
+                }
+                
+                goto query_finished;
+            }
             break;
         case INST_FLUSH:
             execute_flush(instrucciones[i], logger, storage_fd);
