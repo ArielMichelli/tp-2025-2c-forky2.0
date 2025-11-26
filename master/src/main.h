@@ -15,6 +15,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <time.h>
+#include <stdatomic.h>
 
 typedef enum {
     CLIENT_TYPE_QUERY_CONTROL,
@@ -46,7 +47,7 @@ typedef struct {
     uint32_t original_priority;  // Prioridad inicial (antes de aging)
     bool is_active;              // false = READY, true = EXEC
     uint32_t pc;                 // Program Counter (para reanudación tras desalojo)
-    time_t ready_since;          // Timestamp cuando entró a READY (para aging)
+    _Atomic(time_t) ready_since; // Timestamp cuando entró a READY (acceso atómico)
 } t_query_session;
 
 typedef struct {

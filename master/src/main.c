@@ -218,7 +218,7 @@ void *handle_client_thread(void *arg)
             session->original_priority = priority;  // Guardar prioridad inicial para aging
             session->is_active = false;
             session->pc = 0;                        // PC inicial en 0 (nueva query)
-            session->ready_since = time(NULL);      // Timestamp de entrada a READY
+            atomic_store(&session->ready_since, time(NULL)); // Timestamp atómico
 
             // Agregar a query_sessions protegido por mutex
             if (args->query_sessions && args->query_sessions_mutex)
@@ -779,7 +779,7 @@ void *handle_client_thread(void *arg)
 /**
  * @brief Comparador para ordenar queries por prioridad (menor valor = mayor prioridad)
  * @param a Primera query session
- * @param b Segunda query session
+ * @param b Segunda query session 
  * @return Negativo si a < b, positivo si a > b, 0 si iguales
  * @note Menor número = mayor prioridad (1 es mayor prioridad que 5)
  */
@@ -925,19 +925,26 @@ void *scheduler_priority_thread(void *arg)
                     if (protocol_send_master_evict(worker_to_evict_from->socket_conn, 
                                                    evict_query_id) == 0)
                     {
-                        // Esperar ACK con PC actualizado
+                        // Esperar ACK con PC actualizado (timeout de 5 segundos)
                         uint32_t evicted_query_id = 0;
                         uint32_t evicted_pc = 0;
                         
-                        if (protocol_recv_worker_evict_ack(worker_to_evict_from->socket_conn,
-                                                           &evicted_query_id, &evicted_pc) == 0)
+                        int evict_result = protocol_recv_worker_evict_ack_timeout(
+                            worker_to_evict_from->socket_conn,
+                            &evicted_query_id, 
+                            &evicted_pc,
+                            5000  // 5 segundos timeout
+                        );
+                        
+                        if (evict_result == 0)
                         {
+                            // ACK recibido exitosamente
                             pthread_mutex_lock(query_sessions_mutex);
                             
                             // Actualizar la query desalojada
                             active_query_to_evict->is_active = false;
                             active_query_to_evict->pc = evicted_pc; // Guardar PC
-                            active_query_to_evict->ready_since = time(NULL); // Actualizar timestamp para aging
+                            atomic_store(&active_query_to_evict->ready_since, time(NULL)); // Timestamp atómico
                             active_query_to_evict->worker_socket = -1;
                             
                             pthread_mutex_unlock(query_sessions_mutex);
@@ -947,12 +954,37 @@ void *scheduler_priority_thread(void *arg)
                             worker_to_evict_from->is_busy = false;
                             pthread_mutex_unlock(workers_list_mutex);
                             
-                            // Log de desalojo
-                            t_metadata *m = metadata_create(LOG_CORE);
-
-                            logger_info(logger, "## Desalojo (Preemption) ejecutado", m);
-                            metadata_clear(m);
+                            // Log de desalojo exitoso
+                            log_info(logger, "[EVICT] ✓ Desalojo exitoso - Query %u desalojada del Worker %u (PC=%u)",
+                                    evicted_query_id, worker_to_evict_from->worker_id, evicted_pc);
                         }
+                        else
+                        {
+                            // Timeout o error: el Worker no respondió
+                            log_error(logger, "[EVICT] ✗ Timeout esperando ACK de Worker %u para Query %u - Worker marcado como problemático",
+                                     worker_to_evict_from->worker_id, evict_query_id);
+                            
+                            // Estrategia de recuperación: liberar el worker para que el watchdog lo limpie
+                            pthread_mutex_lock(workers_list_mutex);
+                            worker_to_evict_from->is_busy = false;
+                            pthread_mutex_unlock(workers_list_mutex);
+                            
+                            // La query desalojada vuelve a READY automáticamente en la siguiente iteración
+                            // (is_active sigue en true, pero el worker_socket será detectado como inválido)
+                            pthread_mutex_lock(query_sessions_mutex);
+                            active_query_to_evict->is_active = false;
+                            active_query_to_evict->worker_socket = -1;
+                            atomic_store(&active_query_to_evict->ready_since, time(NULL));
+                            pthread_mutex_unlock(query_sessions_mutex);
+                            
+                            log_warning(logger, "[EVICT] Query %u retornada a estado READY (será reasignada)",
+                                       evict_query_id);
+                        }
+                    }
+                    else
+                    {
+                        log_error(logger, "[EVICT] ✗ Error al enviar solicitud de desalojo al Worker %u",
+                                 worker_to_evict_from->worker_id);
                     }
                 }
             }
@@ -1121,8 +1153,9 @@ void *aging_thread(void *arg)
                 
                 if (sess && !sess->is_active && sess->priority > 1)
                 {
-                    // Calcular tiempo en READY (en segundos)
-                    double time_in_ready = difftime(current_time, sess->ready_since);
+                    // Calcular tiempo en READY (en segundos) - lectura atómica
+                    time_t ready_time = atomic_load(&sess->ready_since);
+                    double time_in_ready = difftime(current_time, ready_time);
                     
                     // Convertir TIEMPO_AGING de ms a segundos para comparar
                     double aging_threshold_sec = tiempo_aging_ms / 1000.0;
@@ -1130,7 +1163,7 @@ void *aging_thread(void *arg)
                     if (time_in_ready >= aging_threshold_sec)
                     {
                         sess->priority--; // Incrementar prioridad (menor número)
-                        sess->ready_since = current_time; // Reiniciar contador
+                        atomic_store(&sess->ready_since, current_time); // Reiniciar contador atómicamente
                         queries_aged++;
                         
                         // Log de aging
@@ -1143,6 +1176,13 @@ void *aging_thread(void *arg)
                         metadata_clear(m);
                     }
                 }
+            }
+            
+            // CRÍTICO: Reordenar lista si hubo cambios de prioridad
+            if (queries_aged > 0)
+            {
+                list_sort(query_sessions, priority_comparator);
+                log_trace(logger, "[AGING] Lista de queries reordenada después de %d cambios de prioridad", queries_aged);
             }
             
             pthread_mutex_unlock(query_sessions_mutex);

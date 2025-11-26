@@ -593,6 +593,29 @@ size_t recv_all(int fd, void *buf, size_t len)
     return total;
 }
 
+// Versión de recv_all con timeout configurable
+size_t recv_all_timeout(int fd, void *buf, size_t len, int timeout_ms)
+{
+    // Configurar timeout en el socket
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+        return -1;
+    }
+    
+    // Recibir con timeout
+    size_t result = recv_all(fd, buf, len);
+    
+    // Restaurar modo blocking (timeout 0)
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    
+    return result;
+}
+
 size_t send_all(int fd, const void *buf, size_t len)
 {
     size_t       total = 0;
@@ -724,6 +747,30 @@ int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out
     *out_pc = ntohl(pc_net);
 
     return 0;
+}
+
+// Master recibe confirmación de desalojo con timeout
+int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms) {
+    if (!out_query_id || !out_pc) return -1;
+
+    // Configurar timeout en el socket
+    struct timeval tv;
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
+        return -1;
+    }
+    
+    // Intentar recibir con timeout
+    int result = protocol_recv_worker_evict_ack(fd, out_query_id, out_pc);
+    
+    // Restaurar modo blocking (timeout 0)
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    
+    return result;
 }
 
 // Worker -> Master: envía resultado de READ

@@ -109,6 +109,7 @@ int protocol_send_master_evict(int fd, uint32_t query_id);
 int protocol_recv_master_evict(int fd, uint32_t *out_query_id);
 int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc);
 int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc);
+int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms);
 
 int protocol_send_worker_read_result(int fd, uint32_t query_id, const char *file_tag, const void *data, uint32_t size);
 int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_file_tag, char **out_data, uint32_t *out_size);
@@ -126,4 +127,5 @@ int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig
 int protocol_recv_worker_tag(int fd, char **out_file_orig, char **out_tag_orig, char **out_file_dst,  char **out_tag_dst);
 
 size_t recv_all(int fd, void *buf, size_t len);
+size_t recv_all_timeout(int fd, void *buf, size_t len, int timeout_ms);
 size_t send_all(int fd, const void *buf, size_t len);
