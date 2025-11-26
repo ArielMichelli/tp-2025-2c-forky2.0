@@ -64,9 +64,10 @@ void* check_connections_thread(void* arg) {
     int* worker_count = args->worker_count;
     pthread_mutex_t* worker_count_mutex = args->worker_count_mutex;
     t_list* workers_list = args->workers_list;
-    pthread_mutex_t* workers_list_mutex = args->workers_list_mutex;
+    t_dictionary* workers_by_socket = args->workers_by_socket;
+    pthread_rwlock_t* workers_list_rwlock = args->workers_list_rwlock;
     t_list* query_sessions = args->query_sessions;
-    pthread_mutex_t* query_sessions_mutex = args->query_sessions_mutex;
+    pthread_rwlock_t* query_sessions_rwlock = args->query_sessions_rwlock;
 
     while (true) {
         usleep(2000000); // 2 segundos - dar más tiempo antes de verificar
@@ -97,8 +98,8 @@ void* check_connections_thread(void* arg) {
                 if (cliente->type == CLIENT_TYPE_WORKER && worker_count && worker_count_mutex) {
                     // Buscar si este Worker tenía una query activa
                     t_query_session* affected_query = NULL;
-                    if (query_sessions && query_sessions_mutex) {
-                        pthread_mutex_lock(query_sessions_mutex);
+                    if (query_sessions && query_sessions_rwlock) {
+                        pthread_rwlock_rdlock(query_sessions_rwlock);
                         for (int j = 0; j < list_size(query_sessions); j++) {
                             t_query_session* sess = list_get(query_sessions, j);
                             if (sess && sess->worker_socket == cliente->socket_conn && sess->is_active) {
@@ -106,7 +107,7 @@ void* check_connections_thread(void* arg) {
                                 break;
                             }
                         }
-                        pthread_mutex_unlock(query_sessions_mutex);
+                        pthread_rwlock_unlock(query_sessions_rwlock);
                     }
                     
                     pthread_mutex_lock(worker_count_mutex);
@@ -116,18 +117,24 @@ void* check_connections_thread(void* arg) {
                     int current_worker_count = *worker_count;
                     pthread_mutex_unlock(worker_count_mutex);
                     
-                    // Remover de workers_list
-                    if (workers_list && workers_list_mutex) {
-                        pthread_mutex_lock(workers_list_mutex);
+                    // Remover de workers_list y workers_by_socket
+                    if (workers_list && workers_list_rwlock && workers_by_socket) {
+                        pthread_rwlock_wrlock(workers_list_rwlock);
                         for (int j = 0; j < list_size(workers_list); j++) {
                             t_worker_info* winfo = list_get(workers_list, j);
                             if (winfo && winfo->socket_conn == cliente->socket_conn) {
                                 list_remove(workers_list, j);
+                                
+                                // Remover del hash map
+                                char key[16];
+                                snprintf(key, sizeof(key), "%d", cliente->socket_conn);
+                                dictionary_remove(workers_by_socket, key);
+                                
                                 free_worker_info(winfo);
                                 break;
                             }
                         }
-                        pthread_mutex_unlock(workers_list_mutex);
+                        pthread_rwlock_unlock(workers_list_rwlock);
                     }
                     
                     // Log de desconexión de Worker
@@ -183,16 +190,17 @@ void* check_connections_thread(void* arg) {
     return NULL;
 }
 
-void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_list, pthread_mutex_t* workers_list_mutex, t_list* query_sessions, pthread_mutex_t* query_sessions_mutex) {
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_list, t_dictionary* workers_by_socket, pthread_rwlock_t* workers_list_rwlock, t_list* query_sessions, pthread_rwlock_t* query_sessions_rwlock) {
     check_conn_args_t* args = malloc(sizeof(check_conn_args_t));
     args->logger = logger;
     args->clientes = clientes;
     args->worker_count = worker_count;
     args->worker_count_mutex = worker_count_mutex;
     args->workers_list = workers_list;
-    args->workers_list_mutex = workers_list_mutex;
+    args->workers_by_socket = workers_by_socket;
+    args->workers_list_rwlock = workers_list_rwlock;
     args->query_sessions = query_sessions;
-    args->query_sessions_mutex = query_sessions_mutex;
+    args->query_sessions_rwlock = query_sessions_rwlock;
 
     pthread_t thread;
     pthread_create(&thread, NULL, check_connections_thread, args);

@@ -67,20 +67,24 @@ typedef struct {
     t_log* logger;
     t_client_connection* client;
     t_list* query_sessions;
+    t_dictionary* queries_by_id;              // Hash map para búsqueda O(1) por query_id
     uint32_t* next_query_id;
     pthread_rwlock_t* query_sessions_rwlock;  // Cambiado a rwlock para lecturas concurrentes
     pthread_mutex_t* next_id_mutex;
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
     t_list *workers_list;
+    t_dictionary* workers_by_socket;          // Hash map para búsqueda O(1) por socket
     pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
 } t_client_handler_args;
 
 typedef struct {
     t_log* logger;
     t_list* query_sessions;
+    t_dictionary* queries_by_id;              // Hash map para búsqueda O(1) por query_id
     pthread_rwlock_t* query_sessions_rwlock;  // Cambiado a rwlock para lecturas concurrentes
     t_list* workers_list;
+    t_dictionary* workers_by_socket;          // Hash map para búsqueda O(1) por socket
     pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
     int tiempo_aging_ms;  // Tiempo de aging en milisegundos
 } t_scheduler_args;

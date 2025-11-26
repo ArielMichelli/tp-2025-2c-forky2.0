@@ -21,16 +21,17 @@ typedef struct {
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
     t_list* workers_list;
-    pthread_mutex_t* workers_list_mutex;
+    t_dictionary* workers_by_socket;       // Hash map para eliminación O(1)
+    pthread_rwlock_t* workers_list_rwlock; // Cambiado a rwlock
     t_list* query_sessions;
-    pthread_mutex_t* query_sessions_mutex;
+    pthread_rwlock_t* query_sessions_rwlock; // Cambiado a rwlock
 } check_conn_args_t;
 
 extern pthread_mutex_t clientes_mutex;
 
 int create_server(t_log *logger, t_config_master *config);
 t_client_connection* accept_clients(t_log *logger, int server_socket, t_list *clientes, int *next_id);
-void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_list, pthread_mutex_t* workers_list_mutex, t_list* query_sessions, pthread_mutex_t* query_sessions_mutex);
+void launch_check_connections_thread(t_log* logger, t_list* clientes, int* worker_count, pthread_mutex_t* worker_count_mutex, t_list* workers_list, t_dictionary* workers_by_socket, pthread_rwlock_t* workers_list_rwlock, t_list* query_sessions, pthread_rwlock_t* query_sessions_rwlock);
 
 // Nuevas funciones para manejo de diferentes tipos de clientes
 int handle_client_connection(t_log *logger, int client_socket);

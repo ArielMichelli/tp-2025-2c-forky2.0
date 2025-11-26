@@ -53,6 +53,9 @@ int main(int argc, char *argv[])
     // Lista de query sessions y rwlock para protegerla (permite lecturas concurrentes)
     t_list *query_sessions = list_create();
     pthread_rwlock_t query_sessions_rwlock = PTHREAD_RWLOCK_INITIALIZER;
+    
+    // Hash map para búsquedas O(1) de queries por ID (protegido por query_sessions_rwlock)
+    t_dictionary *queries_by_id = dictionary_create();
 
     // Contador para client IDs (usado por accept_clients)
     int client_next_id = 0;
@@ -68,8 +71,11 @@ int main(int argc, char *argv[])
     // Lista de workers (disponibles y ocupados) y rwlock para protegerla
     t_list *workers_list = list_create();
     pthread_rwlock_t workers_list_rwlock = PTHREAD_RWLOCK_INITIALIZER;
+    
+    // Hash map para búsquedas O(1) de workers por socket (protegido por workers_list_rwlock)
+    t_dictionary *workers_by_socket = dictionary_create();
 
-    launch_check_connections_thread(logger, clientes, &worker_count, &worker_count_mutex, workers_list, &workers_list_rwlock, query_sessions, &query_sessions_rwlock);
+    launch_check_connections_thread(logger, clientes, &worker_count, &worker_count_mutex, workers_list, workers_by_socket, &workers_list_rwlock, query_sessions, &query_sessions_rwlock);
 
     // Preparar argumentos del scheduler
     pthread_t scheduler_tid;
@@ -80,8 +86,10 @@ int main(int argc, char *argv[])
     }
     scheduler_args->logger = logger;
     scheduler_args->query_sessions = query_sessions;
+    scheduler_args->queries_by_id = queries_by_id;
     scheduler_args->query_sessions_rwlock = &query_sessions_rwlock;
     scheduler_args->workers_list = workers_list;
+    scheduler_args->workers_by_socket = workers_by_socket;
     scheduler_args->workers_list_rwlock = &workers_list_rwlock;
     scheduler_args->tiempo_aging_ms = config->tiempo_aging;
 
@@ -108,9 +116,11 @@ int main(int argc, char *argv[])
         // Copiar los mismos argumentos
         aging_args->logger = logger;
         aging_args->query_sessions = query_sessions;
-        aging_args->query_sessions_mutex = &query_sessions_mutex;
+        aging_args->queries_by_id = queries_by_id;
+        aging_args->query_sessions_rwlock = &query_sessions_rwlock;
         aging_args->workers_list = workers_list;
-        aging_args->workers_list_mutex = &workers_list_mutex;
+        aging_args->workers_by_socket = workers_by_socket;
+        aging_args->workers_list_rwlock = &workers_list_rwlock;
         aging_args->tiempo_aging_ms = config->tiempo_aging;
         
         pthread_create(&aging_tid, NULL, aging_thread, aging_args);
@@ -136,12 +146,14 @@ int main(int argc, char *argv[])
             args->logger = logger;
             args->client = nuevo_cliente;
             args->query_sessions = query_sessions;
+            args->queries_by_id = queries_by_id;
             args->next_query_id = &query_next_id;
             args->query_sessions_rwlock = &query_sessions_rwlock;
             args->next_id_mutex = &query_next_id_mutex;
             args->worker_count = &worker_count;
             args->worker_count_mutex = &worker_count_mutex;
             args->workers_list = workers_list;
+            args->workers_by_socket = workers_by_socket;
             args->workers_list_rwlock = &workers_list_rwlock;
 
             pthread_create(&client_thread, NULL, handle_client_thread, args);
@@ -221,10 +233,16 @@ void *handle_client_thread(void *arg)
             atomic_store(&session->ready_since, time(NULL)); // Timestamp atómico
 
             // Agregar a query_sessions protegido por rwlock
-            if (args->query_sessions && args->query_sessions_rwlock)
+            if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
             {
                 pthread_rwlock_wrlock(args->query_sessions_rwlock);
                 list_add(args->query_sessions, session);
+                
+                // Agregar al hash map para búsqueda O(1)
+                char key[16];
+                snprintf(key, sizeof(key), "%u", assigned_id);
+                dictionary_put(args->queries_by_id, key, session);
+                
                 pthread_rwlock_unlock(args->query_sessions_rwlock);
             }
 
@@ -233,7 +251,7 @@ void *handle_client_thread(void *arg)
             {
                 log_error(logger, "[x] Fallo al enviar confirmación de QueryID %u al Query Control", assigned_id);
                 // Cleanup: remover session
-                if (args->query_sessions && args->query_sessions_rwlock)
+                if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
                 {
                     pthread_rwlock_wrlock(args->query_sessions_rwlock);
                     // Buscar el índice del elemento y removerlo por índice
@@ -246,6 +264,12 @@ void *handle_client_thread(void *arg)
                             break;
                         }
                     }
+                    
+                    // Remover del hash map
+                    char key[16];
+                    snprintf(key, sizeof(key), "%u", assigned_id);
+                    dictionary_remove(args->queries_by_id, key);
+                    
                     pthread_rwlock_unlock(args->query_sessions_rwlock);
                 }
                 free_query_session(session);
@@ -323,10 +347,16 @@ void *handle_client_thread(void *arg)
                     worker_info->socket_conn = client->socket_conn;
                     worker_info->is_busy = false;
 
-                    if (args->workers_list && args->workers_list_rwlock)
+                    if (args->workers_list && args->workers_list_rwlock && args->workers_by_socket)
                     {
                         pthread_rwlock_wrlock(args->workers_list_rwlock);
                         list_add(args->workers_list, worker_info);
+                        
+                        // Agregar al hash map para búsqueda O(1)
+                        char key[16];
+                        snprintf(key, sizeof(key), "%d", client->socket_conn);
+                        dictionary_put(args->workers_by_socket, key, worker_info);
+                        
                         pthread_rwlock_unlock(args->workers_list_rwlock);
                     }
                 }
@@ -377,21 +407,17 @@ void *handle_client_thread(void *arg)
 
                 if (protocol_recv_query_complete(client->socket_conn, &completed_query_id, &result) == 0)
                 {
-                    // Buscar la session correspondiente
+                    // Buscar la session correspondiente con hash map O(1)
                     t_query_session *completed_session = NULL;
 
-                    if (args->query_sessions && args->query_sessions_rwlock)
+                    if (args->queries_by_id && args->query_sessions_rwlock)
                     {
                         pthread_rwlock_rdlock(args->query_sessions_rwlock);
-                         for (int i = 0; i < list_size(args->query_sessions); i++)
-                            {
-                                t_query_session *sess = list_get(args->query_sessions, i);
-                                if (sess && sess->query_id == completed_query_id)
-                                {
-                                    completed_session = sess;
-                                    break;
-                                }
-                            }
+                        
+                        char key[16];
+                        snprintf(key, sizeof(key), "%u", completed_query_id);
+                        completed_session = (t_query_session *)dictionary_get(args->queries_by_id, key);
+                        
                         pthread_rwlock_unlock(args->query_sessions_rwlock);
                     }
 
@@ -412,24 +438,25 @@ void *handle_client_thread(void *arg)
                         log_info(logger, "\x1b[32m[✓] Query %u: Resultado enviado al Query Control\x1b[0m",
                                  completed_session->query_id);
 
-                        // Marcar worker como disponible nuevamente
-                        if (args->workers_list && args->workers_list_rwlock)
+                        // Marcar worker como disponible nuevamente con hash map O(1)
+                        if (args->workers_by_socket && args->workers_list_rwlock)
                             {
                                 pthread_rwlock_wrlock(args->workers_list_rwlock);
-                                for (int i = 0; i < list_size(args->workers_list); i++)
+                                
+                                char key[16];
+                                snprintf(key, sizeof(key), "%d", client->socket_conn);
+                                t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                                
+                                if (winfo)
                                 {
-                                    t_worker_info *winfo = list_get(args->workers_list, i);
-                                    if (winfo && winfo->socket_conn == client->socket_conn)
-                                    {
-                                        winfo->is_busy = false;
-                                        log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
-                                        break;
-                                    }
+                                    winfo->is_busy = false;
+                                    log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
                                 }
+                                
                                 pthread_rwlock_unlock(args->workers_list_rwlock);
                             }
 
-                            if (args->query_sessions && args->query_sessions_rwlock)
+                            if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
                             {
                                 pthread_rwlock_wrlock(args->query_sessions_rwlock);
                                 for (int i = 0; i < list_size(args->query_sessions); i++)
@@ -441,6 +468,12 @@ void *handle_client_thread(void *arg)
                                         break;
                                     }
                                 }
+                                
+                                // Remover del hash map
+                                char key[16];
+                                snprintf(key, sizeof(key), "%u", completed_query_id);
+                                dictionary_remove(args->queries_by_id, key);
+                                
                                 pthread_rwlock_unlock(args->query_sessions_rwlock);
                             }
 
@@ -461,21 +494,17 @@ void *handle_client_thread(void *arg)
 
                 if (protocol_recv_worker_read_result(client->socket_conn, &query_id, &file_tag, &read_data, &data_size) == 0)
                 {
-                    // Buscar la session correspondiente
+                    // Buscar la session correspondiente con hash map O(1)
                     t_query_session *session = NULL;
 
-                    if (args->query_sessions && args->query_sessions_rwlock)
+                    if (args->queries_by_id && args->query_sessions_rwlock)
                     {
                         pthread_rwlock_rdlock(args->query_sessions_rwlock);
-                        for (int i = 0; i < list_size(args->query_sessions); i++)
-                        {
-                            t_query_session *sess = list_get(args->query_sessions, i);
-                            if (sess->query_id == query_id)
-                            {
-                                session = sess;
-                                break;
-                            }
-                        }
+                        
+                        char key[16];
+                        snprintf(key, sizeof(key), "%u", query_id);
+                        session = (t_query_session *)dictionary_get(args->queries_by_id, key);
+                        
                         pthread_rwlock_unlock(args->query_sessions_rwlock);
                     }
 
@@ -573,25 +602,26 @@ void *handle_client_thread(void *arg)
                         log_info(logger, "\x1b[32m[✓] Query %u: Resultado enviado al Query Control\x1b[0m",
                                  finished_session->query_id);
 
-                        // Marcar worker como disponible nuevamente
-                        if (args->workers_list && args->workers_list_rwlock)
+                        // Marcar worker como disponible nuevamente con hash map O(1)
+                        if (args->workers_by_socket && args->workers_list_rwlock)
                         {
                             pthread_rwlock_wrlock(args->workers_list_rwlock);
-                            for (int i = 0; i < list_size(args->workers_list); i++)
+                            
+                            char key[16];
+                            snprintf(key, sizeof(key), "%d", client->socket_conn);
+                            t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                            
+                            if (winfo)
                             {
-                                t_worker_info *winfo = list_get(args->workers_list, i);
-                                if (winfo && winfo->socket_conn == client->socket_conn)
-                                {
-                                    winfo->is_busy = false;
-                                    log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
-                                    break;
-                                }
+                                winfo->is_busy = false;
+                                log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
                             }
+                            
                             pthread_rwlock_unlock(args->workers_list_rwlock);
                         }
 
                         // Marcar session como inactiva
-                        if (args->query_sessions && args->query_sessions_rwlock)
+                        if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
                         {
                             pthread_rwlock_wrlock(args->query_sessions_rwlock);
                             for (int i = 0; i < list_size(args->query_sessions); i++)
@@ -603,6 +633,12 @@ void *handle_client_thread(void *arg)
                                     break;
                                 }
                             }
+                            
+                            // Remover del hash map
+                            char key[16];
+                            snprintf(key, sizeof(key), "%u", finished_session->query_id);
+                            dictionary_remove(args->queries_by_id, key);
+                            
                             pthread_rwlock_unlock(args->query_sessions_rwlock);
                         }
                         free_query_session(finished_session);
@@ -680,19 +716,20 @@ void *handle_client_thread(void *arg)
                 // En una implementación completa:
                 // protocol_send_master_cancel(disconnected_session->worker_socket, disconnected_session->query_id);
                 
-                // Liberar el worker
-                if (args->workers_list && args->workers_list_rwlock)
+                // Liberar el worker con hash map O(1)
+                if (args->workers_by_socket && args->workers_list_rwlock)
                 {
                     pthread_rwlock_rdlock(args->workers_list_rwlock);
-                    for (int i = 0; i < list_size(args->workers_list); i++)
+                    
+                    char key[16];
+                    snprintf(key, sizeof(key), "%d", disconnected_session->worker_socket);
+                    t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                    
+                    if (winfo)
                     {
-                        t_worker_info *winfo = list_get(args->workers_list, i);
-                        if (winfo && winfo->socket_conn == disconnected_session->worker_socket)
-                        {
-                            worker_id_for_log = winfo->worker_id;
-                            break;
-                        }
+                        worker_id_for_log = winfo->worker_id;
                     }
+                    
                     pthread_rwlock_unlock(args->workers_list_rwlock);
                 }
             }
@@ -715,16 +752,18 @@ void *handle_client_thread(void *arg)
                         );
                         metadata_clear(md);                
                         } else {
-                             // Si el Worker no devuelve el ack, igual se libera su estado
-                            if (args->workers_list && args->workers_list_rwlock) {
+                             // Si el Worker no devuelve el ack, igual se libera su estado con hash map O(1)
+                            if (args->workers_by_socket && args->workers_list_rwlock) {
                                 pthread_rwlock_wrlock(args->workers_list_rwlock);
-                                for (int i = 0; i < list_size(args->workers_list); i++) {
-                                    t_worker_info *winfo = list_get(args->workers_list, i);
-                                    if (winfo && winfo->socket_conn == disconnected_session->worker_socket) {
-                                        winfo->is_busy = false;
-                                        break;
-                                    }
+                                
+                                char key[16];
+                                snprintf(key, sizeof(key), "%d", disconnected_session->worker_socket);
+                                t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                                
+                                if (winfo) {
+                                    winfo->is_busy = false;
                                 }
+                                
                                 pthread_rwlock_unlock(args->workers_list_rwlock);
                             }
                             t_metadata *me = metadata_create(LOG_CORE);
@@ -733,23 +772,24 @@ void *handle_client_thread(void *arg)
                     }
                 }
 
-            if (args->workers_list && args->workers_list_rwlock)
+            if (args->workers_by_socket && args->workers_list_rwlock)
             {
                 pthread_rwlock_wrlock(args->workers_list_rwlock);
-                for (int i = 0; i < list_size(args->workers_list); i++)
+                
+                char key[16];
+                snprintf(key, sizeof(key), "%d", disconnected_session->worker_socket);
+                t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                
+                if (winfo)
                 {
-                    t_worker_info *winfo = list_get(args->workers_list, i);
-                    if (winfo && winfo->socket_conn == disconnected_session->worker_socket)
-                    {
-                        winfo->is_busy = false;
-                        break;
-                    }
+                    winfo->is_busy = false;
                 }
+                
                 pthread_rwlock_unlock(args->workers_list_rwlock);
         }
             
             // Remover la session de la lista
-            if (args->query_sessions && args->query_sessions_rwlock)
+            if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
             {
                 pthread_rwlock_wrlock(args->query_sessions_rwlock);
                 for (int i = 0; i < list_size(args->query_sessions); i++)
@@ -761,6 +801,12 @@ void *handle_client_thread(void *arg)
                         break;
                     }
                 }
+                
+                // Remover del hash map
+                char key[16];
+                snprintf(key, sizeof(key), "%u", disconnected_session->query_id);
+                dictionary_remove(args->queries_by_id, key);
+                
                 pthread_rwlock_unlock(args->query_sessions_rwlock);
             }
             free_query_session(disconnected_session);
@@ -900,18 +946,12 @@ void *scheduler_priority_thread(void *arg)
                 }
             }
             
-            // Buscar worker asociado (mientras tenemos ambos locks)
-            if (active_query_to_evict && evict_worker_socket > 0)
+            // Buscar worker asociado con hash map O(1) (mientras tenemos ambos locks)
+            if (active_query_to_evict && evict_worker_socket > 0 && scheduler_args->workers_by_socket)
             {
-                for (int i = 0; i < list_size(workers_list); i++)
-                {
-                    t_worker_info *winfo = list_get(workers_list, i);
-                    if (winfo && winfo->socket_conn == evict_worker_socket)
-                    {
-                        worker_to_evict_from = winfo;
-                        break;
-                    }
-                }
+                char key[16];
+                snprintf(key, sizeof(key), "%d", evict_worker_socket);
+                worker_to_evict_from = (t_worker_info *)dictionary_get(scheduler_args->workers_by_socket, key);
             }
             
             // Liberar ambos locks
