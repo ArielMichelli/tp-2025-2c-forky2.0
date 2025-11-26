@@ -76,6 +76,8 @@ typedef struct {
     t_list *workers_list;
     t_dictionary* workers_by_socket;          // Hash map para búsqueda O(1) por socket
     pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
+    pthread_cond_t* scheduler_cond;           // Condition variable para señalización
+    pthread_mutex_t* scheduler_mutex;         // Mutex asociado a condition variable
 } t_client_handler_args;
 
 typedef struct {
@@ -86,6 +88,8 @@ typedef struct {
     t_list* workers_list;
     t_dictionary* workers_by_socket;          // Hash map para búsqueda O(1) por socket
     pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
+    pthread_cond_t* scheduler_cond;           // Condition variable para señalización
+    pthread_mutex_t* scheduler_mutex;         // Mutex asociado a condition variable
     int tiempo_aging_ms;  // Tiempo de aging en milisegundos
 } t_scheduler_args;
 

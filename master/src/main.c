@@ -56,6 +56,10 @@ int main(int argc, char *argv[])
     
     // Hash map para búsquedas O(1) de queries por ID (protegido por query_sessions_rwlock)
     t_dictionary *queries_by_id = dictionary_create();
+    
+    // Condition variable para scheduler reactivo (señalización de eventos)
+    pthread_cond_t scheduler_cond = PTHREAD_COND_INITIALIZER;
+    pthread_mutex_t scheduler_mutex = PTHREAD_MUTEX_INITIALIZER;
 
     // Contador para client IDs (usado por accept_clients)
     int client_next_id = 0;
@@ -91,6 +95,8 @@ int main(int argc, char *argv[])
     scheduler_args->workers_list = workers_list;
     scheduler_args->workers_by_socket = workers_by_socket;
     scheduler_args->workers_list_rwlock = &workers_list_rwlock;
+    scheduler_args->scheduler_cond = &scheduler_cond;
+    scheduler_args->scheduler_mutex = &scheduler_mutex;
     scheduler_args->tiempo_aging_ms = config->tiempo_aging;
 
     // Lanzar el scheduler según ALGORITMO_PLANIFICACION
@@ -121,6 +127,8 @@ int main(int argc, char *argv[])
         aging_args->workers_list = workers_list;
         aging_args->workers_by_socket = workers_by_socket;
         aging_args->workers_list_rwlock = &workers_list_rwlock;
+        aging_args->scheduler_cond = &scheduler_cond;
+        aging_args->scheduler_mutex = &scheduler_mutex;
         aging_args->tiempo_aging_ms = config->tiempo_aging;
         
         pthread_create(&aging_tid, NULL, aging_thread, aging_args);
@@ -176,6 +184,8 @@ int main(int argc, char *argv[])
             args->workers_list = workers_list;
             args->workers_by_socket = workers_by_socket;
             args->workers_list_rwlock = &workers_list_rwlock;
+            args->scheduler_cond = &scheduler_cond;
+            args->scheduler_mutex = &scheduler_mutex;
 
             pthread_create(&client_thread, NULL, handle_client_thread, args);
             pthread_detach(client_thread);
@@ -265,6 +275,13 @@ void *handle_client_thread(void *arg)
                 dictionary_put(args->queries_by_id, key, session);
                 
                 pthread_rwlock_unlock(args->query_sessions_rwlock);
+                
+                // Señalizar scheduler: nueva query disponible
+                if (args->scheduler_mutex && args->scheduler_cond) {
+                    pthread_mutex_lock(args->scheduler_mutex);
+                    pthread_cond_signal(args->scheduler_cond);
+                    pthread_mutex_unlock(args->scheduler_mutex);
+                }
             }
 
             // Enviar confirmación al QueryControl
@@ -379,6 +396,13 @@ void *handle_client_thread(void *arg)
                         dictionary_put(args->workers_by_socket, key, worker_info);
                         
                         pthread_rwlock_unlock(args->workers_list_rwlock);
+                        
+                        // Señalizar scheduler: nuevo worker disponible
+                        if (args->scheduler_mutex && args->scheduler_cond) {
+                            pthread_mutex_lock(args->scheduler_mutex);
+                            pthread_cond_signal(args->scheduler_cond);
+                            pthread_mutex_unlock(args->scheduler_mutex);
+                        }
                     }
                 }
             }
@@ -637,6 +661,13 @@ void *handle_client_thread(void *arg)
                             }
                             
                             pthread_rwlock_unlock(args->workers_list_rwlock);
+                            
+                            // Señalizar scheduler: worker disponible para nueva asignación
+                            if (args->scheduler_mutex && args->scheduler_cond) {
+                                pthread_mutex_lock(args->scheduler_mutex);
+                                pthread_cond_signal(args->scheduler_cond);
+                                pthread_mutex_unlock(args->scheduler_mutex);
+                            }
                         }
 
                         // Marcar session como inactiva
@@ -880,15 +911,28 @@ void *scheduler_priority_thread(void *arg)
     
     t_log *logger = args->logger;
     t_list *query_sessions = args->query_sessions;
-    pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
+    pthread_rwlock_t *query_sessions_rwlock = args->query_sessions_rwlock;
     t_list *workers_list = args->workers_list;
-    pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
+    pthread_rwlock_t *workers_list_rwlock = args->workers_list_rwlock;
+    pthread_cond_t *scheduler_cond = args->scheduler_cond;
+    pthread_mutex_t *scheduler_mutex = args->scheduler_mutex;
+    
+    // Extraer para uso dentro del scheduler
+    t_scheduler_args *scheduler_args = args;
 
     log_info(logger, "[✓] Iniciando master con el algoritmo de PRIORIDADES");
 
     while (true)
     {
-        usleep(100000); // 100ms - dar más tiempo a threads de mensajes
+        // Esperar señalización reactiva (en lugar de polling cada 100ms)
+        pthread_mutex_lock(scheduler_mutex);
+        
+        struct timespec timeout;
+        clock_gettime(CLOCK_REALTIME, &timeout);
+        timeout.tv_sec += 1; // Timeout de 1 segundo (fallback por si no hay señal)
+        
+        pthread_cond_timedwait(scheduler_cond, scheduler_mutex, &timeout);
+        pthread_mutex_unlock(scheduler_mutex);
 
         t_query_session *highest_priority_query = NULL;
         t_query_session *active_query_to_evict = NULL;
@@ -1016,6 +1060,13 @@ void *scheduler_priority_thread(void *arg)
                             log_info(logger, 
                                 "## Se desaloja la Query %u (%u) del Worker %u - Motivo: PRIORIDAD",
                                 evicted_query_id, active_query_to_evict->priority, worker_to_evict_from->worker_id);
+                            
+                            // Señalizar scheduler: query desalojada retornó a READY con worker disponible
+                            if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
+                                pthread_mutex_lock(scheduler_args->scheduler_mutex);
+                                pthread_cond_signal(scheduler_args->scheduler_cond);
+                                pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+                            }
                         }
                         else
                         {
@@ -1237,6 +1288,13 @@ void *aging_thread(void *arg)
             if (queries_aged > 0)
             {
                 list_sort(query_sessions, priority_comparator);
+                
+                // Señalizar scheduler: prioridades cambiaron, re-evaluar asignaciones
+                if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
+                    pthread_mutex_lock(scheduler_args->scheduler_mutex);
+                    pthread_cond_signal(scheduler_args->scheduler_cond);
+                    pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+                }
             }
             
             pthread_rwlock_unlock(query_sessions_rwlock);
