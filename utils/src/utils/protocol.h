@@ -60,7 +60,8 @@ enum {
     OP_MASTER_EVICT               = 0x14,   /* Master solicita desalojo */
     OP_WORKER_EVICT_ACK           = 0x15,   /* Worker confirma desalojo */
     OP_WORKER_READ_RESULT         = 0x16,   /* Worker envía resultado de READ al Master */
-    OP_WORKER_QUERY_FINISHED      = 0x17    /* Worker notifica finalización exitosa de query */
+    OP_WORKER_QUERY_FINISHED      = 0x17,   /* Worker notifica finalización exitosa de query */
+    OP_WORKER_QUERY_ERROR         = 0x18    /* Worker notifica error en query (falló READ, WRITE, etc.) */
 };
 
 /* ------------------------------------------------------------------ */
@@ -116,6 +117,9 @@ int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_
 
 int protocol_send_worker_query_finished(int fd, uint32_t query_id);
 int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id);
+
+int protocol_send_worker_query_error(int fd, uint32_t query_id, const char *error_msg);
+int protocol_recv_worker_query_error(int fd, uint32_t *out_query_id, char **out_error_msg);
 
 int protocol_send_worker_commit(int fd, const char *file, const char *tag);
 int protocol_recv_worker_commit(int fd, char **out_file, char **out_tag);

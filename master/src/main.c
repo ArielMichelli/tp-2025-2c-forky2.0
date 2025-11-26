@@ -456,6 +456,7 @@ void *handle_client_thread(void *arg)
                 if (op_peek != OP_MASTER_QUERY_COMPLETE && 
                     op_peek != OP_WORKER_READ_RESULT && 
                     op_peek != OP_WORKER_QUERY_FINISHED &&
+                    op_peek != OP_WORKER_QUERY_ERROR &&
                     op_peek != 0x00)  // 0x00 ya se maneja arriba
                 {
                     // Opcode no reconocido - posible error
@@ -765,6 +766,127 @@ void *handle_client_thread(void *arg)
                 else
                 {
                     log_error(logger, "[MASTER] ERROR: Fallo al recibir OP_WORKER_QUERY_FINISHED del Worker %u", client->worker_id);
+                }
+            }
+            
+            // Re-peek nuevamente para verificar si hay OP_WORKER_QUERY_ERROR
+            peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
+            
+            // Worker notifica que la query terminó con ERROR
+            if (peek_res > 0 && op_peek == OP_WORKER_QUERY_ERROR)
+            {
+                uint32_t error_query_id = 0;
+                char *error_msg = NULL;
+                
+                log_warning(logger, "[MASTER] Recibido OP_WORKER_QUERY_ERROR del Worker %u", client->worker_id);
+                
+                // protocol_recv_worker_query_error() consume el opcode internamente
+                if (protocol_recv_worker_query_error(client->socket_conn, &error_query_id, &error_msg) == 0)
+                {
+                    // Buscar la session por el socket del worker
+                    t_query_session *error_session = NULL;
+
+                    if (args->query_sessions && args->query_sessions_rwlock)
+                    {
+                        pthread_rwlock_rdlock(args->query_sessions_rwlock);
+                        
+                        for (int i = 0; i < list_size(args->query_sessions); i++)
+                        {
+                            t_query_session *sess = list_get(args->query_sessions, i);
+                            
+                            if (sess && sess->worker_socket == client->socket_conn && sess->is_active)
+                            {
+                                error_session = sess;
+                                break;
+                            }
+                        }
+                        pthread_rwlock_unlock(args->query_sessions_rwlock);
+                    }
+
+                    if (error_session)
+                    {
+                        // Enviar notificación de ERROR al QueryControl
+                        const char *result_msg = error_msg ? error_msg : "ERROR: Query falló en Worker";
+                        int send_result = protocol_send_query_result(error_session->querycontrol_socket,
+                                                    error_session->query_id,
+                                                    result_msg);
+                        
+                        if (send_result != 0) {
+                            log_error(logger, "[✗] Query %u: FALLO al enviar resultado ERROR al Query Control (socket %d)", 
+                                     error_session->query_id, 
+                                     error_session->querycontrol_socket);
+                            
+                            if (error_msg) free(error_msg);
+                            continue;
+                        }
+                        
+                        // Log obligatorio: Finalización de Query con ERROR
+                        log_error(logger, 
+                            "## Se terminó la Query %u en el Worker %u - Motivo: ERROR (%s)",
+                            error_session->query_id,
+                            client->worker_id,
+                            result_msg);
+                        log_error(logger, "\x1b[31m[✗] Query %u: ERROR enviado al Query Control\x1b[0m",
+                                 error_session->query_id);
+
+                        // Marcar worker como disponible nuevamente
+                        if (args->workers_by_socket && args->workers_list_rwlock)
+                        {
+                            pthread_rwlock_wrlock(args->workers_list_rwlock);
+                            
+                            char key[16];
+                            snprintf(key, sizeof(key), "%d", client->socket_conn);
+                            t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                            
+                            if (winfo)
+                            {
+                                winfo->is_busy = false;
+                            }
+                            
+                            pthread_rwlock_unlock(args->workers_list_rwlock);
+                            
+                            // Señalizar scheduler: worker disponible
+                            if (args->scheduler_mutex && args->scheduler_cond) {
+                                pthread_mutex_lock(args->scheduler_mutex);
+                                pthread_cond_signal(args->scheduler_cond);
+                                pthread_mutex_unlock(args->scheduler_mutex);
+                            }
+                        }
+
+                        // Remover session de la lista
+                        if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
+                        {
+                            pthread_rwlock_wrlock(args->query_sessions_rwlock);
+                            for (int i = 0; i < list_size(args->query_sessions); i++)
+                            {
+                                t_query_session *sess = list_get(args->query_sessions, i);
+                                if (sess == error_session)
+                                {
+                                    list_remove(args->query_sessions, i);
+                                    break;
+                                }
+                            }
+                            
+                            // Remover del hash map
+                            char key[16];
+                            snprintf(key, sizeof(key), "%u", error_session->query_id);
+                            dictionary_remove(args->queries_by_id, key);
+                            
+                            pthread_rwlock_unlock(args->query_sessions_rwlock);
+                        }
+                        free_query_session(error_session);
+                    }
+                    else
+                    {
+                        log_error(logger, "[MASTER] ERROR: No se encontró query activa para Worker %u (socket %d) - OP_WORKER_QUERY_ERROR", 
+                                  client->worker_id, client->socket_conn);
+                    }
+                    
+                    if (error_msg) free(error_msg);
+                }
+                else
+                {
+                    log_error(logger, "[MASTER] ERROR: Fallo al recibir OP_WORKER_QUERY_ERROR del Worker %u", client->worker_id);
                 }
             }
         }

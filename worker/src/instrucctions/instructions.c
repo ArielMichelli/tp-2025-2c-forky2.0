@@ -70,11 +70,11 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             if (execute_read(instrucciones[i], logger, storage_fd, master_fd) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: READ falló - Terminando query\x1b[0m", query_id);
                 
-                // Notificar al Master que la query finalizó con error
-                if (protocol_send_worker_query_finished(master_fd, query_id) < 0) {
-                    log_error(logger, "[WORKER] Error al notificar fin de query %u al Master", query_id);
+                // Notificar al Master que la query finalizó con ERROR usando OP_WORKER_QUERY_ERROR
+                if (protocol_send_worker_query_error(master_fd, query_id, "ERROR: READ falló en Storage") < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
                 } else {
-                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - Notificación enviada al Master\x1b[0m", query_id);
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
                 }
                 
                 goto query_finished;

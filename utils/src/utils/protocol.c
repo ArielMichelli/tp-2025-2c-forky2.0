@@ -881,3 +881,67 @@ int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id) {
     return 0;
 }
 
+// ========================================
+// Worker → Master: Error en Query
+// ========================================
+int protocol_send_worker_query_error(int fd, uint32_t query_id, const char *error_msg) {
+    uint8_t op = OP_WORKER_QUERY_ERROR;
+    uint32_t query_id_net = htonl(query_id);
+    
+    // Longitud del mensaje de error
+    uint32_t msg_len = error_msg ? strlen(error_msg) : 0;
+    uint32_t msg_len_net = htonl(msg_len);
+
+    if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &msg_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    
+    if (msg_len > 0) {
+        if (send(fd, error_msg, msg_len, MSG_NOSIGNAL) <= 0) return -1;
+    }
+
+    return 0;
+}
+
+int protocol_recv_worker_query_error(int fd, uint32_t *out_query_id, char **out_error_msg) {
+    // Leer opcode
+    uint8_t opcode = 0;
+    if (recv(fd, &opcode, sizeof(uint8_t), MSG_WAITALL) != sizeof(uint8_t))
+        return -1;
+    
+    if (opcode != OP_WORKER_QUERY_ERROR)
+        return -2;
+    
+    // Leer query_id
+    uint32_t query_id_net;
+    if (recv(fd, &query_id_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t))
+        return -3;
+    
+    *out_query_id = ntohl(query_id_net);
+    
+    // Leer longitud del mensaje de error
+    uint32_t msg_len_net;
+    if (recv(fd, &msg_len_net, sizeof(uint32_t), MSG_WAITALL) != sizeof(uint32_t))
+        return -4;
+    
+    uint32_t msg_len = ntohl(msg_len_net);
+    
+    // Leer mensaje de error
+    if (msg_len > 0) {
+        char *error_msg = malloc(msg_len + 1);
+        if (!error_msg) return -5;
+        
+        if (recv(fd, error_msg, msg_len, MSG_WAITALL) != (ssize_t)msg_len) {
+            free(error_msg);
+            return -6;
+        }
+        
+        error_msg[msg_len] = '\0';
+        *out_error_msg = error_msg;
+    } else {
+        *out_error_msg = NULL;
+    }
+    
+    return 0;
+}
+
