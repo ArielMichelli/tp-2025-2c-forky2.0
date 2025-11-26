@@ -128,6 +128,27 @@ int main(int argc, char *argv[])
         
         log_info(logger, "[✓] Ejecutando las instrucciones con el planificador por PRIORIDADES");
     }
+    
+    // Lanzar watchdog thread (para todos los algoritmos)
+    pthread_t watchdog_tid;
+    t_watchdog_args *watchdog_args = malloc(sizeof(t_watchdog_args));
+    if (!watchdog_args) {
+        log_error(logger, "[x] Error de memoria al crear watchdog_args");
+        return EXIT_FAILURE;
+    }
+    watchdog_args->logger = logger;
+    watchdog_args->query_sessions = query_sessions;
+    watchdog_args->query_sessions_rwlock = &query_sessions_rwlock;
+    watchdog_args->workers_list = workers_list;
+    watchdog_args->workers_by_socket = workers_by_socket;
+    watchdog_args->workers_list_rwlock = &workers_list_rwlock;
+    watchdog_args->check_interval_sec = 10;  // Revisar cada 10 segundos
+    watchdog_args->query_timeout_sec = 120;  // Timeout de 120 segundos (2 minutos)
+    
+    pthread_create(&watchdog_tid, NULL, watchdog_thread, watchdog_args);
+    pthread_detach(watchdog_tid);
+    
+    log_info(logger, "[✓] Watchdog thread iniciado (interval=10s, timeout=120s)");
 
     while (true)
     {
@@ -450,7 +471,6 @@ void *handle_client_thread(void *arg)
                                 if (winfo)
                                 {
                                     winfo->is_busy = false;
-                                    log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
                                 }
                                 
                                 pthread_rwlock_unlock(args->workers_list_rwlock);
@@ -614,7 +634,6 @@ void *handle_client_thread(void *arg)
                             if (winfo)
                             {
                                 winfo->is_busy = false;
-                                log_info(logger, "[MASTER] Worker %u marcado como disponible", client->worker_id);
                             }
                             
                             pthread_rwlock_unlock(args->workers_list_rwlock);
@@ -738,12 +757,12 @@ void *handle_client_thread(void *arg)
                     uint32_t evicted_id = 0, evicted_pc = 0;
                     if (protocol_recv_worker_evict_ack(disconnected_session->worker_socket, &evicted_id, &evicted_pc) == 0)
                     {
-                        // Log de desalojo por desconexión
+                        // Log obligatorio: desalojo por desconexión
                         t_metadata *md = metadata_create(LOG_CORE);
                         logger_info(
                             logger,
                             string_from_format(
-                                "## Se desaloja la Query %u - Prioridad= %u del Worker %u - Motivo: DESCONEXION",
+                                "## Se desaloja la Query %u (%u) del Worker %u - Motivo: DESCONEXION",
                                 disconnected_session->query_id,
                                 disconnected_session->priority,
                                 worker_id_for_log
@@ -993,9 +1012,10 @@ void *scheduler_priority_thread(void *arg)
                             pthread_rwlock_unlock(workers_list_rwlock);
                             pthread_rwlock_unlock(query_sessions_rwlock);
                             
-                            // Log de desalojo exitoso
-                            log_info(logger, "[EVICT] ✓ Desalojo exitoso - Query %u desalojada del Worker %u (PC=%u)",
-                                    evicted_query_id, worker_to_evict_from->worker_id, evicted_pc);
+                            // Log obligatorio: Desalojo exitoso por PRIORIDAD
+                            log_info(logger, 
+                                "## Se desaloja la Query %u (%u) del Worker %u - Motivo: PRIORIDAD",
+                                evicted_query_id, active_query_to_evict->priority, worker_to_evict_from->worker_id);
                         }
                         else
                         {
@@ -1100,7 +1120,7 @@ void *scheduler_priority_thread(void *arg)
                 // Log obligatorio: Asignación de query
                 log_info(
                     logger,
-                    "## Se envía la Query %u con prioridad %u al Worker %u",
+                    "## Se envía la Query %u (%u) al Worker %u",
                     highest_priority_query->query_id,
                     highest_priority_query->priority,
                     available_worker->worker_id
@@ -1203,14 +1223,12 @@ void *aging_thread(void *arg)
                         atomic_store(&sess->ready_since, current_time); // Reiniciar contador atómicamente
                         queries_aged++;
                         
-                        // Log de aging
-                        t_metadata *m = metadata_create(LOG_CORE);
-                        metadata_add(m, "QueryID", string_from_format("%u", sess->query_id));
-                        metadata_add(m, "Prioridad_Anterior", string_from_format("%u", sess->priority + 1));
-                        metadata_add(m, "Prioridad_Nueva", string_from_format("%u", sess->priority));
-                        metadata_add(m, "Tiempo_en_READY_seg", string_from_format("%.1f", time_in_ready));
-                        logger_info(logger, "## Aging aplicado a Query", m);
-                        metadata_clear(m);
+                        // Log obligatorio: Cambio de prioridad
+                        log_info(logger, 
+                            "##%u Cambio de prioridad: %u - %u",
+                            sess->query_id,
+                            sess->priority + 1,  // Prioridad anterior
+                            sess->priority);     // Prioridad nueva
                     }
                 }
             }
@@ -1219,7 +1237,6 @@ void *aging_thread(void *arg)
             if (queries_aged > 0)
             {
                 list_sort(query_sessions, priority_comparator);
-                log_trace(logger, "[AGING] Lista de queries reordenada después de %d cambios de prioridad", queries_aged);
             }
             
             pthread_rwlock_unlock(query_sessions_rwlock);
@@ -1321,7 +1338,7 @@ void *scheduler_thread(void *arg)
                 // Log obligatorio: Asignación de query
                 log_info(
                     logger,
-                    "## Se envía la Query %u con prioridad %u al Worker %u",
+                    "## Se envía la Query %u (%u) al Worker %u",
                     pending_query->query_id,
                     pending_query->priority,
                     available_worker->worker_id
@@ -1348,6 +1365,118 @@ void *scheduler_thread(void *arg)
         }
     }
 
+    return NULL;
+}
+
+/* ========================================================================== */
+/*                          WATCHDOG THREAD (RESILIENCE)                      */
+/* ========================================================================== */
+
+/**
+ * @brief Thread de vigilancia que detecta queries/workers colgadas
+ * 
+ * Responsabilidades:
+ * 1. Detectar queries activas sin progreso durante query_timeout_sec
+ * 2. Marcar workers como disponibles si su query desaparece
+ * 3. Log de queries READY esperando mucho tiempo (métrica de observabilidad)
+ * 
+ * @param arg t_watchdog_args* con configuración del watchdog
+ */
+void* watchdog_thread(void* arg) {
+    t_watchdog_args* watchdog_args = (t_watchdog_args*)arg;
+    
+    if (!watchdog_args || !watchdog_args->logger) {
+        return NULL;
+    }
+    
+    t_log* logger = watchdog_args->logger;
+    t_list* query_sessions = watchdog_args->query_sessions;
+    pthread_rwlock_t* query_sessions_rwlock = watchdog_args->query_sessions_rwlock;
+    t_list* workers_list = watchdog_args->workers_list;
+    t_dictionary* workers_by_socket = watchdog_args->workers_by_socket;
+    pthread_rwlock_t* workers_list_rwlock = watchdog_args->workers_list_rwlock;
+    int check_interval = watchdog_args->check_interval_sec;
+    int query_timeout = watchdog_args->query_timeout_sec;
+    
+    log_debug(logger, "[WATCHDOG] Thread iniciado - interval=%ds, query_timeout=%ds", 
+             check_interval, query_timeout);
+    
+    while (true) {
+        sleep(check_interval);
+        
+        time_t now = time(NULL);
+        int ready_count = 0;
+        int exec_count = 0;
+        int stale_workers_fixed = 0;
+        
+        // FASE 1: Revisar queries activas por timeout
+        if (query_sessions && query_sessions_rwlock) {
+            pthread_rwlock_rdlock(query_sessions_rwlock);
+            
+            for (int i = 0; i < list_size(query_sessions); i++) {
+                t_query_session* sess = list_get(query_sessions, i);
+                if (!sess) continue;
+                
+                if (sess->is_active) {
+                    exec_count++;
+                    
+                    // Detectar queries activas sin progreso (posible worker colgado)
+                    time_t ready_time = atomic_load(&sess->ready_since);
+                    int elapsed = (int)difftime(now, ready_time);
+                    
+                    if (elapsed > query_timeout) {
+                        log_warning(logger, 
+                            "[WATCHDOG] ⚠ Query %u activa por %ds (timeout=%ds) - Worker socket=%d - Posible bloqueo",
+                            sess->query_id, elapsed, query_timeout, sess->worker_socket);
+                        // TODO: Implementar recuperación automática (forzar eviction)
+                    }
+                } else {
+                    ready_count++;
+                }
+            }
+            
+            pthread_rwlock_unlock(query_sessions_rwlock);
+        }
+        
+        // FASE 2: Verificar workers ocupados sin query válida
+        if (workers_list && workers_list_rwlock && workers_by_socket) {
+            pthread_rwlock_wrlock(workers_list_rwlock);
+            
+            for (int i = 0; i < list_size(workers_list); i++) {
+                t_worker_info* winfo = list_get(workers_list, i);
+                if (!winfo || !winfo->is_busy) continue;
+                
+                // Verificar si existe una query activa usando este worker
+                bool has_active_query = false;
+                
+                if (query_sessions && query_sessions_rwlock) {
+                    pthread_rwlock_rdlock(query_sessions_rwlock);
+                    
+                    for (int j = 0; j < list_size(query_sessions); j++) {
+                        t_query_session* sess = list_get(query_sessions, j);
+                        if (sess && sess->is_active && sess->worker_socket == winfo->socket_conn) {
+                            has_active_query = true;
+                            break;
+                        }
+                    }
+                    
+                    pthread_rwlock_unlock(query_sessions_rwlock);
+                }
+                
+                // Worker marcado como ocupado pero sin query activa -> corregir inconsistencia
+                if (!has_active_query) {
+                    log_warning(logger, 
+                        "[WATCHDOG] ⚠ Worker %u (socket=%d) marcado ocupado sin query activa - Liberando",
+                        winfo->worker_id, winfo->socket_conn);
+                    winfo->is_busy = false;
+                    stale_workers_fixed++;
+                }
+            }
+            
+            pthread_rwlock_unlock(workers_list_rwlock);
+        }
+    }
+    
     return NULL;
 }
 

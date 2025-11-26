@@ -89,11 +89,23 @@ typedef struct {
     int tiempo_aging_ms;  // Tiempo de aging en milisegundos
 } t_scheduler_args;
 
+typedef struct {
+    t_log* logger;
+    t_list* query_sessions;
+    pthread_rwlock_t* query_sessions_rwlock;
+    t_list* workers_list;
+    t_dictionary* workers_by_socket;
+    pthread_rwlock_t* workers_list_rwlock;
+    int check_interval_sec;  // Intervalo de chequeo en segundos
+    int query_timeout_sec;   // Timeout para queries activas sin progreso
+} t_watchdog_args;
+
 t_config_master* cargar_configuracion(char* path_config);
 void* handle_client_thread(void* arg);
 void* scheduler_thread(void* arg);
 void* scheduler_priority_thread(void* arg);
 void* aging_thread(void* arg);
+void* watchdog_thread(void* arg);
 
 // Funciones de cleanup de recursos
 void free_query_session(t_query_session* session);
