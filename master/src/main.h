@@ -68,20 +68,20 @@ typedef struct {
     t_client_connection* client;
     t_list* query_sessions;
     uint32_t* next_query_id;
-    pthread_mutex_t* query_sessions_mutex;
+    pthread_rwlock_t* query_sessions_rwlock;  // Cambiado a rwlock para lecturas concurrentes
     pthread_mutex_t* next_id_mutex;
     int* worker_count;
     pthread_mutex_t* worker_count_mutex;
     t_list *workers_list;
-    pthread_mutex_t* workers_list_mutex;
+    pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
 } t_client_handler_args;
 
 typedef struct {
     t_log* logger;
     t_list* query_sessions;
-    pthread_mutex_t* query_sessions_mutex;
+    pthread_rwlock_t* query_sessions_rwlock;  // Cambiado a rwlock para lecturas concurrentes
     t_list* workers_list;
-    pthread_mutex_t* workers_list_mutex;
+    pthread_rwlock_t* workers_list_rwlock;    // Cambiado a rwlock para lecturas concurrentes
     int tiempo_aging_ms;  // Tiempo de aging en milisegundos
 } t_scheduler_args;
 
