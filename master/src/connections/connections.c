@@ -79,15 +79,35 @@ void* check_connections_thread(void* arg) {
             // Para Workers, ser más tolerante: verificar múltiples veces antes de considerar desconectado
             bool really_disconnected = false;
             if (cliente->type == CLIENT_TYPE_WORKER) {
-                // Verificar 3 veces con pequeño intervalo
-                int disconnected_count = 0;
-                for (int check = 0; check < 3; check++) {
-                    if (!is_connection_active(logger, cliente->socket_conn)) {
-                        disconnected_count++;
+                // CRÍTICO: NO verificar Workers IDLE - están esperando asignación legítimamente
+                // Solo verificar Workers que están ocupados ejecutando queries
+                bool worker_is_busy = false;
+                if (workers_by_socket && workers_list_rwlock) {
+                    pthread_rwlock_rdlock(workers_list_rwlock);
+                    char key[16];
+                    snprintf(key, sizeof(key), "%d", cliente->socket_conn);
+                    t_worker_info *winfo = (t_worker_info *)dictionary_get(workers_by_socket, key);
+                    if (winfo) {
+                        worker_is_busy = winfo->is_busy;
                     }
-                    if (check < 2) usleep(100000); // 100ms entre checks
+                    pthread_rwlock_unlock(workers_list_rwlock);
                 }
-                really_disconnected = (disconnected_count >= 2); // 2 de 3 checks fallaron
+                
+                // Solo verificar conexión si el Worker está ocupado
+                if (worker_is_busy) {
+                    // Verificar 3 veces con pequeño intervalo
+                    int disconnected_count = 0;
+                    for (int check = 0; check < 3; check++) {
+                        if (!is_connection_active(logger, cliente->socket_conn)) {
+                            disconnected_count++;
+                        }
+                        if (check < 2) usleep(100000); // 100ms entre checks
+                    }
+                    really_disconnected = (disconnected_count >= 2); // 2 de 3 checks fallaron
+                } else {
+                    // Worker IDLE - no verificar, confiar en que está disponible
+                    really_disconnected = false;
+                }
             } else {
                 // Para Query Controls, una sola verificación es suficiente
                 really_disconnected = !is_connection_active(logger, cliente->socket_conn);
@@ -152,7 +172,7 @@ void* check_connections_thread(void* arg) {
                             m
                         );
                          protocol_send_query_result(affected_query->querycontrol_socket, affected_query->query_id, "ERROR");
-                                pthread_mutex_lock(query_sessions_mutex);
+                                pthread_rwlock_wrlock(query_sessions_rwlock);
                                 for (int j = 0; j < list_size(query_sessions); j++) {
                                         t_query_session *sess = list_get(query_sessions, j);
                                         if (sess == affected_query) {
@@ -161,7 +181,7 @@ void* check_connections_thread(void* arg) {
                                             break;
                                         }
                                     }
-                                pthread_mutex_unlock(query_sessions_mutex);
+                                pthread_rwlock_unlock(query_sessions_rwlock);
                     } else {
                         logger_info(
                             logger,

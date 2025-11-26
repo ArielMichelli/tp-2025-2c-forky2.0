@@ -395,6 +395,11 @@ void *handle_client_thread(void *arg)
                         snprintf(key, sizeof(key), "%d", client->socket_conn);
                         dictionary_put(args->workers_by_socket, key, worker_info);
                         
+                        // Log diagnóstico: confirmar agregado con estado disponible
+                        int total_workers = list_size(args->workers_list);
+                        log_info(logger, "[WORKER_REGISTER] Worker %u agregado a workers_list (socket=%d, is_busy=%d, total=%d)",
+                                 worker_id, client->socket_conn, worker_info->is_busy, total_workers);
+                        
                         pthread_rwlock_unlock(args->workers_list_rwlock);
                         
                         // Señalizar scheduler: nuevo worker disponible
@@ -402,6 +407,7 @@ void *handle_client_thread(void *arg)
                             pthread_mutex_lock(args->scheduler_mutex);
                             pthread_cond_signal(args->scheduler_cond);
                             pthread_mutex_unlock(args->scheduler_mutex);
+                            log_info(logger, "[WORKER_REGISTER] Scheduler señalizado - Worker %u disponible", worker_id);
                         }
                     }
                 }
@@ -420,23 +426,65 @@ void *handle_client_thread(void *arg)
             uint8_t op_peek = 0;
             int peek_res = recv(client->socket_conn, &op_peek, 1, MSG_PEEK | MSG_DONTWAIT);
 
-            // Log de diagnóstico: ver qué retorna el peek (solo opcodes válidos)
+            // CRÍTICO: Si peek devuelve 0 con opcode 0x00, el socket está cerrado
+            if (peek_res > 0 && op_peek == 0x00)
+            {
+                log_info(logger, "[WORKER_MSG] Worker %u (socket %d) - Socket cerrado (EOF detectado)", 
+                         client->worker_id, client->socket_conn);
+                
+                // CLEANUP: Liberar worker ANTES de salir del loop
+                if (args->workers_by_socket && args->workers_list_rwlock)
+                {
+                    pthread_rwlock_wrlock(args->workers_list_rwlock);
+                    char key[16];
+                    snprintf(key, sizeof(key), "%d", client->socket_conn);
+                    t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                    if (winfo) {
+                        winfo->is_busy = false;
+                        log_info(logger, "[WORKER_MSG] Worker %u liberado (estaba busy=%d)", 
+                                 client->worker_id, winfo->is_busy);
+                    }
+                    pthread_rwlock_unlock(args->workers_list_rwlock);
+                }
+                
+                break; // Salir del loop - el Worker se desconectó
+            }
+
+            // Log solo para opcodes no reconocidos (posibles errores)
             if (peek_res > 0)
             {
-                if (op_peek == OP_MASTER_QUERY_COMPLETE || 
-                    op_peek == OP_WORKER_READ_RESULT || 
-                    op_peek == OP_WORKER_QUERY_FINISHED)
+                if (op_peek != OP_MASTER_QUERY_COMPLETE && 
+                    op_peek != OP_WORKER_READ_RESULT && 
+                    op_peek != OP_WORKER_QUERY_FINISHED &&
+                    op_peek != 0x00)  // 0x00 ya se maneja arriba
                 {
-                    log_info(logger, "[MASTER] ✓ Peek detectó mensaje VÁLIDO del Worker %u (socket %d) - opcode=0x%02X", 
-                             client->worker_id, client->socket_conn, op_peek);
-                }
-                else
-                {
-                    // Opcode no reconocido - puede ser basura o tráfico de otro módulo
-                    // NO consumir, simplemente ignorar en este ciclo
-                    log_debug(logger, "[MASTER] Peek detectó opcode no reconocido del Worker %u (socket %d) - opcode=0x%02X", 
+                    // Opcode no reconocido - posible error
+                    log_warning(logger, "[MASTER] Opcode no reconocido del Worker %u (socket %d) - opcode=0x%02X", 
                                 client->worker_id, client->socket_conn, op_peek);
                 }
+            }
+            else if (peek_res == 0)
+            {
+                // Socket cerrado limpiamente (FIN recibido)
+                log_info(logger, "[WORKER_MSG] Worker %u (socket %d) - Conexión cerrada (FIN)", 
+                         client->worker_id, client->socket_conn);
+                
+                // CLEANUP: Liberar worker ANTES de salir del loop
+                if (args->workers_by_socket && args->workers_list_rwlock)
+                {
+                    pthread_rwlock_wrlock(args->workers_list_rwlock);
+                    char key[16];
+                    snprintf(key, sizeof(key), "%d", client->socket_conn);
+                    t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
+                    if (winfo) {
+                        winfo->is_busy = false;
+                        log_info(logger, "[WORKER_MSG] Worker %u liberado (estaba busy=%d)", 
+                                 client->worker_id, winfo->is_busy);
+                    }
+                    pthread_rwlock_unlock(args->workers_list_rwlock);
+                }
+                
+                break;
             }
             else if (peek_res < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
             {
@@ -468,10 +516,20 @@ void *handle_client_thread(void *arg)
 
                     if (completed_session && result)
                     {
-                        // Enviar resultado al QueryControl
-                        protocol_send_query_result(completed_session->querycontrol_socket,
+                        // Enviar resultado al QueryControl - CRÍTICO: verificar éxito
+                        int send_result = protocol_send_query_result(completed_session->querycontrol_socket,
                                        completed_session->query_id,
                                        result);
+                        
+                        if (send_result != 0) {
+                            log_error(logger, "[✗] Query %u: FALLO al enviar resultado al Query Control (socket %d, errno=%d: %s)", 
+                                     completed_session->query_id, 
+                                     completed_session->querycontrol_socket,
+                                     errno, strerror(errno));
+                            // NO liberar la sesión ni el worker - reintentar en próximo ciclo
+                            if (result) free(result);
+                            continue;
+                        }
                         
                         // Log obligatorio: Finalización de Query
                         log_info(
@@ -560,8 +618,10 @@ void *handle_client_thread(void *arg)
                         snprintf(formatted_message, message_len, "%s|%s", file_tag, read_data);
                         
                         // Reenviar mensaje de lectura al QueryControl
-                        if (protocol_send_query_read_message(session->querycontrol_socket,
-                                                            query_id, formatted_message) == 0)
+                        int send_result = protocol_send_query_read_message(session->querycontrol_socket,
+                                                            query_id, formatted_message);
+                        
+                        if (send_result == 0)
                         {
                             // Log obligatorio: Envío de lectura a Query Control
                             t_metadata *m = metadata_create(LOG_CORE);
@@ -571,6 +631,12 @@ void *handle_client_thread(void *arg)
                                 query_id,
                                 client->worker_id
                             );
+                        }
+                        else
+                        {
+                            log_error(logger, "[✗] Query %u: FALLO al enviar mensaje READ al Query Control (socket %d, errno=%d: %s)",
+                                     query_id, session->querycontrol_socket, errno, strerror(errno));
+                            // Continuar procesando - no bloqueamos el thread por un READ que falló
                         }
                         
                         free(formatted_message);
@@ -596,9 +662,6 @@ void *handle_client_thread(void *arg)
                 // protocol_recv_worker_query_finished() consume el opcode internamente
                 if (protocol_recv_worker_query_finished(client->socket_conn, &finished_query_id) == 0)
                 {
-                    log_info(logger, "[MASTER] Worker %u notifica finalización de query (query_id recibido=%u, ignorado)", 
-                             client->worker_id, finished_query_id);
-                    
                     // Buscar la session por el socket del worker (no por query_id)
                     t_query_session *finished_session = NULL;
 
@@ -606,23 +669,14 @@ void *handle_client_thread(void *arg)
                     {
                         pthread_rwlock_rdlock(args->query_sessions_rwlock);
                         
-                        // Log de diagnóstico: ver qué sessions existen
-                        int session_count = list_size(args->query_sessions);
-                        log_info(logger, "[MASTER] Buscando query activa en Worker socket %d (total: %d sessions)", 
-                                 client->socket_conn, session_count);
-                        
-                        for (int i = 0; i < session_count; i++)
+                        for (int i = 0; i < list_size(args->query_sessions); i++)
                         {
                             t_query_session *sess = list_get(args->query_sessions, i);
-                            log_info(logger, "[MASTER] Session[%d]: query_id=%u is_active=%d worker_socket=%d", 
-                                     i, sess->query_id, sess->is_active, sess->worker_socket);
                             
                             // Buscar por socket Y que esté activa
-                            if (sess->worker_socket == client->socket_conn && sess->is_active)
+                            if (sess && sess->worker_socket == client->socket_conn && sess->is_active)
                             {
                                 finished_session = sess;
-                                log_info(logger, "[MASTER] ✓ Encontrada Query %u ejecutándose en Worker %u", 
-                                         sess->query_id, client->worker_id);
                                 break;
                             }
                         }
@@ -631,10 +685,19 @@ void *handle_client_thread(void *arg)
 
                     if (finished_session)
                     {
-                        // Enviar notificación de éxito al QueryControl
-                        protocol_send_query_result(finished_session->querycontrol_socket,
+                        // Enviar notificación de éxito al QueryControl - CRÍTICO: verificar éxito
+                        int send_result = protocol_send_query_result(finished_session->querycontrol_socket,
                                                     finished_session->query_id,
                                                     "SUCCESS");
+                        
+                        if (send_result != 0) {
+                            log_error(logger, "[✗] Query %u: FALLO al enviar resultado SUCCESS al Query Control (socket %d, errno=%d: %s)", 
+                                     finished_session->query_id, 
+                                     finished_session->querycontrol_socket,
+                                     errno, strerror(errno));
+                            // NO liberar la sesión ni el worker - reintentar en próximo ciclo
+                            continue;
+                        }
                         
                         // Log obligatorio: Finalización de Query
                         log_info(
@@ -924,15 +987,21 @@ void *scheduler_priority_thread(void *arg)
 
     while (true)
     {
-        // Esperar señalización reactiva (en lugar de polling cada 100ms)
+        // Esperar señalización reactiva con timeout corto para responsiveness
         pthread_mutex_lock(scheduler_mutex);
         
         struct timespec timeout;
         clock_gettime(CLOCK_REALTIME, &timeout);
-        timeout.tv_sec += 1; // Timeout de 1 segundo (fallback por si no hay señal)
+        timeout.tv_nsec += 100000000; // 100ms timeout (más responsive)
+        if (timeout.tv_nsec >= 1000000000) {
+            timeout.tv_sec += 1;
+            timeout.tv_nsec -= 1000000000;
+        }
         
-        pthread_cond_timedwait(scheduler_cond, scheduler_mutex, &timeout);
+        int wait_result = pthread_cond_timedwait(scheduler_cond, scheduler_mutex, &timeout);
         pthread_mutex_unlock(scheduler_mutex);
+        
+        // Logs removidos para no saturar el log con mensajes cada 100ms
 
         t_query_session *highest_priority_query = NULL;
         t_query_session *active_query_to_evict = NULL;
@@ -942,6 +1011,8 @@ void *scheduler_priority_thread(void *arg)
         // Esto reduce overhead de sincronización sin aumentar contención (ambos son rdlocks)
         t_worker_info *available_worker = NULL;
         bool has_available_worker = false;
+        int ready_queries_count = 0;
+        int available_workers_count = 0;
         
         if (query_sessions && query_sessions_rwlock && workers_list && workers_list_rwlock)
         {
@@ -957,8 +1028,10 @@ void *scheduler_priority_thread(void *arg)
                 t_query_session *sess = list_get(query_sessions, i);
                 if (sess && !sess->is_active)
                 {
-                    highest_priority_query = sess;
-                    break;
+                    ready_queries_count++;
+                    if (!highest_priority_query) {
+                        highest_priority_query = sess;
+                    }
                 }
             }
             
@@ -968,9 +1041,11 @@ void *scheduler_priority_thread(void *arg)
                 t_worker_info *winfo = list_get(workers_list, i);
                 if (winfo && !winfo->is_busy)
                 {
-                    has_available_worker = true;
-                    available_worker = winfo;
-                    break;
+                    available_workers_count++;
+                    if (!has_available_worker) {
+                        has_available_worker = true;
+                        available_worker = winfo;
+                    }
                 }
             }
             
@@ -979,11 +1054,20 @@ void *scheduler_priority_thread(void *arg)
             pthread_rwlock_unlock(query_sessions_rwlock);
         }
 
+        // Log diagnóstico solo si hay actividad (no cada ciclo vacío)
+        if (ready_queries_count > 0 || available_workers_count > 0) {
+            log_debug(logger, "[SCHEDULER] Estado: %d queries READY, %d workers DISPONIBLES", 
+                     ready_queries_count, available_workers_count);
+        }
+
         // Si no hay queries pendientes, continuar
         if (!highest_priority_query)
         {
             continue;
         }
+        
+        log_debug(logger, "[SCHEDULER] Query %u (prioridad %u) está READY - buscando asignación", 
+                highest_priority_query->query_id, highest_priority_query->priority);
 
         // FASE 3: Solo desalojar si NO hay Workers disponibles
         int evict_worker_socket = -1;
@@ -1020,9 +1104,9 @@ void *scheduler_priority_thread(void *arg)
             // Liberar ambos locks
             pthread_rwlock_unlock(workers_list_rwlock);
             pthread_rwlock_unlock(query_sessions_rwlock);
-                
-                // DESALOJO: enviar OP_MASTER_EVICT
-                if (worker_to_evict_from)
+            
+            // DESALOJO: enviar OP_MASTER_EVICT
+            if (worker_to_evict_from)
                 {
                     if (protocol_send_master_evict(worker_to_evict_from->socket_conn, 
                                                    evict_query_id) == 0)
@@ -1074,20 +1158,19 @@ void *scheduler_priority_thread(void *arg)
                             log_error(logger, "[EVICT] ✗ Timeout esperando ACK de Worker %u para Query %u - Worker marcado como problemático",
                                      worker_to_evict_from->worker_id, evict_query_id);
                             
-                            // Estrategia de recuperación: consolidar actualización de worker y query
-                            pthread_rwlock_wrlock(workers_list_rwlock);
+                            // CRÍTICO: NO liberar el worker - sigue ocupado procesando la query original
+                            // Si lo liberamos, FASE 4 lo reasignará inmediatamente creando race condition
                             pthread_rwlock_wrlock(query_sessions_rwlock);
                             
-                            worker_to_evict_from->is_busy = false;
+                            // Solo liberar la query (el worker sigue busy hasta que responda o se desconecte)
                             active_query_to_evict->is_active = false;
                             active_query_to_evict->worker_socket = -1;
                             atomic_store(&active_query_to_evict->ready_since, time(NULL));
                             
                             pthread_rwlock_unlock(query_sessions_rwlock);
-                            pthread_rwlock_unlock(workers_list_rwlock);
                             
-                            log_warning(logger, "[EVICT] Query %u retornada a estado READY (será reasignada)",
-                                       evict_query_id);
+                            log_warning(logger, "[EVICT] Query %u retornada a estado READY - Worker %u sigue ocupado (timeout)",
+                                       evict_query_id, worker_to_evict_from->worker_id);
                         }
                     }
                     else
@@ -1096,8 +1179,7 @@ void *scheduler_priority_thread(void *arg)
                                  worker_to_evict_from->worker_id);
                     }
                 }
-            }
-        }
+        }  // Cierre del if (!has_available_worker ...) de FASE 3
 
         // FASE 4: Asignar query más prioritaria a worker disponible
         // Si hubo desalojo, buscar nuevamente el worker (que quedó libre)
@@ -1290,10 +1372,10 @@ void *aging_thread(void *arg)
                 list_sort(query_sessions, priority_comparator);
                 
                 // Señalizar scheduler: prioridades cambiaron, re-evaluar asignaciones
-                if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
-                    pthread_mutex_lock(scheduler_args->scheduler_mutex);
-                    pthread_cond_signal(scheduler_args->scheduler_cond);
-                    pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+                if (args->scheduler_mutex && args->scheduler_cond) {
+                    pthread_mutex_lock(args->scheduler_mutex);
+                    pthread_cond_signal(args->scheduler_cond);
+                    pthread_mutex_unlock(args->scheduler_mutex);
                 }
             }
             
@@ -1327,9 +1409,9 @@ void *scheduler_thread(void *arg)
 
     t_log *logger = args->logger;
     t_list *query_sessions = args->query_sessions;
-    pthread_mutex_t *query_sessions_mutex = args->query_sessions_mutex;
+    pthread_rwlock_t *query_sessions_rwlock = args->query_sessions_rwlock;
     t_list *workers_list = args->workers_list;
-    pthread_mutex_t *workers_list_mutex = args->workers_list_mutex;
+    pthread_rwlock_t *workers_list_rwlock = args->workers_list_rwlock;
 
     while (true)
     {
@@ -1338,9 +1420,9 @@ void *scheduler_thread(void *arg)
         // Buscar una query pendiente (is_active=false)
         t_query_session *pending_query = NULL;
 
-        if (query_sessions && query_sessions_mutex)
+        if (query_sessions && query_sessions_rwlock)
         {
-            pthread_mutex_lock(query_sessions_mutex);
+            pthread_rwlock_rdlock(query_sessions_rwlock);
             for (int i = 0; i < list_size(query_sessions); i++)
             {
                 t_query_session *sess = list_get(query_sessions, i);
@@ -1350,7 +1432,7 @@ void *scheduler_thread(void *arg)
                     break; // FIFO: tomamos la primera pendiente
                 }
             }
-            pthread_mutex_unlock(query_sessions_mutex);
+            pthread_rwlock_unlock(query_sessions_rwlock);
         }
 
         // Si NO hay query pendiente, continuar
@@ -1362,9 +1444,9 @@ void *scheduler_thread(void *arg)
         // Si hay query pendiente, buscar worker disponible
         t_worker_info *available_worker = NULL;
 
-        if (workers_list && workers_list_mutex)
+        if (workers_list && workers_list_rwlock)
         {
-            pthread_mutex_lock(workers_list_mutex);
+            pthread_rwlock_wrlock(workers_list_rwlock);
             for (int i = 0; i < list_size(workers_list); i++)
             {
                 t_worker_info *winfo = list_get(workers_list, i);
@@ -1375,7 +1457,7 @@ void *scheduler_thread(void *arg)
                     break;                 // FIFO: tomamos el primer worker disponible
                 }
             }
-            pthread_mutex_unlock(workers_list_mutex);
+            pthread_rwlock_unlock(workers_list_rwlock);
         }
 
         // Si hay worker disponible, asignar la query
@@ -1388,10 +1470,10 @@ void *scheduler_thread(void *arg)
                                           pending_query->pc) == 0)
             {
                 // Marcar query como activa
-                pthread_mutex_lock(query_sessions_mutex);
+                pthread_rwlock_wrlock(query_sessions_rwlock);
                 pending_query->is_active = true;
                 pending_query->worker_socket = available_worker->socket_conn;
-                pthread_mutex_unlock(query_sessions_mutex);
+                pthread_rwlock_unlock(query_sessions_rwlock);
 
                 // Log obligatorio: Asignación de query
                 log_info(
@@ -1407,9 +1489,9 @@ void *scheduler_thread(void *arg)
             else
             {
                 // Si falla el envío, liberar el worker
-                pthread_mutex_lock(workers_list_mutex);
+                pthread_rwlock_wrlock(workers_list_rwlock);
                 available_worker->is_busy = false;
-                pthread_mutex_unlock(workers_list_mutex);
+                pthread_rwlock_unlock(workers_list_rwlock);
             }
         }
         else

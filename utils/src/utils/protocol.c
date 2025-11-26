@@ -285,10 +285,19 @@ int protocol_send_query_read_message(int fd, uint32_t query_id, const char* read
     uint32_t data_len = strlen(read_data);           
     uint32_t data_len_net = htonl(data_len);    
 
-    if (send(fd, &op, sizeof(uint8_t), MSG_NOSIGNAL) <= 0) return -1;       
-    if (send(fd, &id_net, sizeof(uint32_t), MSG_NOSIGNAL) <= 0) return -1;   
-    if (send(fd, &data_len_net, sizeof(uint32_t), MSG_NOSIGNAL) <= 0) return -1; 
-    if (send(fd, read_data, data_len, MSG_NOSIGNAL) <= 0) return -1;         
+    // Usar MSG_DONTWAIT para mensajes READ intermedios - evitar bloqueo con queries largas
+    if (send(fd, &op, sizeof(uint8_t), MSG_NOSIGNAL | MSG_DONTWAIT) <= 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            // Buffer lleno - no es error crítico para mensajes READ intermedios
+            usleep(1000); // 1ms delay y reintentar
+            if (send(fd, &op, sizeof(uint8_t), MSG_NOSIGNAL) <= 0) return -1;
+        } else {
+            return -1;
+        }
+    }
+    if (send(fd, &id_net, sizeof(uint32_t), MSG_NOSIGNAL | MSG_DONTWAIT) <= 0) return -1;   
+    if (send(fd, &data_len_net, sizeof(uint32_t), MSG_NOSIGNAL | MSG_DONTWAIT) <= 0) return -1; 
+    if (send(fd, read_data, data_len, MSG_NOSIGNAL | MSG_DONTWAIT) <= 0) return -1;         
 
     return 0; 
 }
