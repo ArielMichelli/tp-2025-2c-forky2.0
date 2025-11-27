@@ -5,7 +5,7 @@
 #include <sys/time.h>
 #include <errno.h>
 
-void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
+int execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Parseo de instrucción
     char copia[256];
@@ -18,7 +18,7 @@ void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 
     if (!origen_full || !destino_full) {
         log_error(logger, "[TAG] [WORKER] Error de sintaxis — Formato esperado: TAG <Archivo:Tag> <Archivo:Tag>");
-        return;
+        return -1;
     }
 
     char origen_copy[256], destino_copy[256];
@@ -34,13 +34,13 @@ void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 
     if (!file_orig || !tag_orig || !file_dst || !tag_dst) {
         log_error(logger, "[TAG] [WORKER] Error de sintaxis — Parámetros inválidos (faltan ':' en alguno)");
-        return;
+        return -1;
     }
 
     // Envío de solicitud al Storage
     if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig, file_dst, tag_dst) < 0) {
         log_error(logger, "[TAG] Error al enviar", errno);
-        return;
+        return -1;
     }
 
     // Recepción de respuesta
@@ -48,10 +48,12 @@ void execute_tag(const char *instruccion, t_log *logger, int storage_fd)
 
     if (response_code < 0) {
         log_error(logger, "[TAG] Error al recibir respuesta");
-        return;
+        return -1;
     }
 
     if (response_code != ST_OK) {
-        log_error(logger, "[TAG] Error en operación — Código: %d", response_code);
+        log_error(logger, "[TAG] Error en operación — Código: %d (tag ya existe)", response_code);
+        return -1;  // Error propagado
     }
+    return 0;  // Éxito
 }

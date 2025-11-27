@@ -188,8 +188,9 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
     }
 
     if (response != ST_OK) {
-        log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer la página");
-        return -1;
+        log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer %s:%s bloque %u", 
+                 file, tag, numero_pagina);
+        return -1;  // Error propagado con contexto
     }
 
     uint32_t data_size_net;

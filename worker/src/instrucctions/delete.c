@@ -4,7 +4,7 @@
 #include <arpa/inet.h>
 #include <sys/socket.h>
 
-void execute_delete(const char *instruccion, t_log *logger, int storage_fd)
+int execute_delete(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Parseo de instrucción
     char copia[256];
@@ -15,14 +15,14 @@ void execute_delete(const char *instruccion, t_log *logger, int storage_fd)
     char *file_tag = strtok(NULL, " ");
     if (!file_tag) {
         log_error(logger, "[DELETE] [WORKER] Error de sintaxis — Falta parámetro <File:Tag>");
-        return;
+        return -1;
     }
 
     // Separar File y Tag
     char *colon = strchr(file_tag, ':');
     if (!colon) {
         log_error(logger, "[DELETE] [WORKER] Error de sintaxis — Formato esperado <File:Tag>");
-        return;
+        return -1;
     }
 
     *colon = '\0';
@@ -44,7 +44,7 @@ void execute_delete(const char *instruccion, t_log *logger, int storage_fd)
         send(storage_fd, &file_tag_len_net, 4, 0) <= 0 ||
         send(storage_fd, file_tag_completo, file_tag_len, 0) <= 0) {
         log_error(logger, "[DELETE] Error al enviar solicitud — File:Tag=%s", file_tag_completo);
-        return;
+        return -1;
     }
 
     // Esperar respuesta
@@ -54,4 +54,5 @@ void execute_delete(const char *instruccion, t_log *logger, int storage_fd)
     } else {
         log_info(logger, "[DELETE] Eliminado exitosamente — File:Tag=%s", file_tag_completo);
     }
+    return 0;
 }

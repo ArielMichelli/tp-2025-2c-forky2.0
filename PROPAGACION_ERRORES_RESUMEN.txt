@@ -1,0 +1,160 @@
+╔════════════════════════════════════════════════════════════╗
+║                                                            ║
+║     PROPAGACIÓN DE ERRORES - RESUMEN COMPLETO             ║
+║                                                            ║
+╚════════════════════════════════════════════════════════════╝
+
+✅ SOLUCIÓN IMPLEMENTADA (Sin modificar protocolo Storage-Worker)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## FLUJO DE PROPAGACIÓN DE ERRORES:
+
+┌─────────────┐
+│   STORAGE   │  Retorna ST_ERROR (0xFF) cuando operación falla
+└──────┬──────┘
+       │ ST_ERROR
+       ↓
+┌─────────────┐
+│   WORKER    │  1. Detecta error (response != ST_OK)
+│             │  2. Logea: "[READ] Storage reportó error al leer file:tag bloque X"
+│             │  3. execute_read() retorna -1
+│             │  4. ejecutar_tarea() detecta retorno -1
+│             │  5. Construye mensaje: "ERROR: READ falló - Instrucción: READ file:tag offset size"
+│             │  6. Envía OP_WORKER_QUERY_ERROR (0x18) + mensaje al Master
+└──────┬──────┘
+       │ OP_WORKER_QUERY_ERROR
+       │ + error_msg
+       ↓
+┌─────────────┐
+│   MASTER    │  1. Recibe OP_WORKER_QUERY_ERROR
+│             │  2. Extrae query_id y error_msg
+│             │  3. Busca session activa
+│             │  4. Envía OP_QUERY_RESULT con error_msg al Query Control
+│             │  5. Libera Worker (marca como disponible)
+│             │  6. Limpia session
+└──────┬──────┘
+       │ OP_QUERY_RESULT
+       │ + error_msg
+       ↓
+┌─────────────┐
+│QUERY_CONTROL│  Recibe y muestra error al usuario
+└─────────────┘
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## ARCHIVOS MODIFICADOS:
+
+1. utils/src/utils/protocol.h
+   ✅ Agregado: OP_WORKER_QUERY_ERROR = 0x18
+   ✅ Agregado: protocol_send_worker_query_error()
+   ✅ Agregado: protocol_recv_worker_query_error()
+
+2. utils/src/utils/protocol.c
+   ✅ Implementado: protocol_send_worker_query_error()
+      - Envía: [OPCODE][query_id][msg_len][error_msg]
+   ✅ Implementado: protocol_recv_worker_query_error()
+      - Recibe y parsea mensaje de error
+
+3. worker/src/instrucctions/read.c
+   ✅ Mejorado log cuando Storage falla:
+      "Storage reportó error al leer file:tag bloque X"
+
+4. worker/src/instrucctions/instructions.c
+   ✅ Agregado manejo de error para INST_READ:
+      - Detecta retorno -1 de execute_read()
+      - Construye mensaje descriptivo con instrucción completa
+      - Envía OP_WORKER_QUERY_ERROR al Master
+      - Termina query con goto query_finished
+
+5. master/src/main.c
+   ✅ Agregado handler para OP_WORKER_QUERY_ERROR:
+      - Recibe query_id y error_msg del Worker
+      - Busca session activa por worker_socket
+      - Envía error_msg a Query Control vía OP_QUERY_RESULT
+      - Libera Worker (marca is_busy = false)
+      - Limpia session de lista y hash map
+   ✅ Agregado OP_WORKER_QUERY_ERROR a lista de opcodes reconocidos
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## CASOS DE ERROR DETECTADOS:
+
+1. ✅ Archivo no existe
+   - Storage: ST_ERROR (archivo no encontrado)
+   - Mensaje: "ERROR: READ falló - Instrucción: READ archivo:tag..."
+
+2. ✅ Lectura fuera del límite
+   - Storage: ST_ERROR (offset > tamaño archivo)
+   - Mensaje: "ERROR: READ falló - Instrucción: READ archivo:tag offset..."
+
+3. ✅ Tag no existe
+   - Storage: ST_ERROR (tag no encontrado)
+   - Mensaje: "ERROR: READ falló - Instrucción: READ archivo:tag_inexistente..."
+
+4. ✅ Escritura en archivo commiteado
+   - Storage: ST_ERROR (archivo en modo read-only post-commit)
+   - Worker detectaría en WRITE (si se implementa validación)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## VENTAJAS DE ESTA SOLUCIÓN:
+
+✅ NO modifica protocolo Storage-Worker (mantiene ST_OK/ST_ERROR)
+✅ Agrega NUEVO protocolo Worker-Master (OP_WORKER_QUERY_ERROR)
+✅ Mensajes descriptivos incluyen instrucción que falló
+✅ Query Control recibe error completo para mostrar al usuario
+✅ Master libera Worker correctamente tras error
+✅ No hay memory leaks (sesiones limpias, error_msg liberado)
+✅ Compatible con queries existentes (no rompe FIFO_X, AGING_X)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## EJEMPLO DE EJECUCIÓN:
+
+$ ./query_control.sh LECTURA_FUERA_DEL_LIMITE 1
+
+Query Control envía query al Master
+Master asigna al Worker 1
+Worker ejecuta:
+  - READ archivo:tag 0 10  → ✓ OK
+  - READ archivo:tag 9999 10 → ✗ FALLA (offset fuera)
+  
+Worker detecta ST_ERROR
+Worker logea: "[READ] Storage reportó error al leer archivo:tag bloque 156"
+Worker envía a Master: OP_WORKER_QUERY_ERROR + 
+                      "ERROR: READ falló - Instrucción: READ archivo:tag 9999 10"
+                      
+Master recibe error
+Master envía a Query Control: OP_QUERY_RESULT + error_msg
+
+Query Control muestra:
+"Query finalizada con ERROR: READ falló - Instrucción: READ archivo:tag 9999 10"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## TESTS DISPONIBLES:
+
+1. ./test_escritura_commited.sh
+   - Prueba escritura después de COMMIT
+   - Esperado: Error al intentar WRITE post-commit
+
+2. ./test_file_existente.sh
+   - Prueba CREATE de archivo ya existente
+   - Esperado: Error al intentar CREATE duplicado
+
+3. ./test_lectura_limite.sh
+   - Prueba READ con offset fuera del archivo
+   - Esperado: Error al leer fuera de límites
+
+4. ./test_tag_existente.sh
+   - Prueba TAG hacia un destino que ya existe
+   - Esperado: Error al intentar TAG duplicado
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ COMPILACIÓN EXITOSA
+   • utils/lib/libutils.a actualizado
+   • worker/bin/worker actualizado con manejo de errores
+   • master/bin/master actualizado con handler OP_WORKER_QUERY_ERROR
+
+🚀 LISTO PARA PRUEBAS

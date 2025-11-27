@@ -22,14 +22,14 @@ typedef enum {
 // Retorna: 0=OK (finalizada), 1=Desalojada, -1=Error
 int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc, int storage_fd, int master_fd,t_log *logger, t_config_worker *config,uint32_t id_worker);
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
-void execute_create(const char *instruccion, t_log *logger, int storage_fd);
-void execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
-void execute_write(const char *instruccion, t_log *logger, int storage_fd);
+int execute_create(const char *instruccion, t_log *logger, int storage_fd);
+int execute_truncate(const char *instruccion, t_log *logger, int storage_fd);
+int execute_write(const char *instruccion, t_log *logger, int storage_fd);
 int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd);
-void execute_flush(const char *instruccion, t_log *logger, int storage_fd);
-void execute_commit(const char *instruccion, t_log *logger, int storage_fd);
-void execute_tag(const char *instruccion, t_log *logger, int storage_fd);
-void execute_delete(const char *instruccion, t_log *logger, int storage_fd);
+int execute_flush(const char *instruccion, t_log *logger, int storage_fd);
+int execute_commit(const char *instruccion, t_log *logger, int storage_fd);
+int execute_tag(const char *instruccion, t_log *logger, int storage_fd);
+int execute_delete(const char *instruccion, t_log *logger, int storage_fd);
 
 // Funciones auxiliares
 void handle_create_file_tag(const char* origen, const char* destino);

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 
-void execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
+int execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Parseo de instrucción
     char copia[256];
@@ -19,7 +19,7 @@ void execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
     if (!file_tag || !size_str)
     {
         log_error(logger, "[TRUNCATE] [WORKER] Error de sintaxis — Formato esperado: TRUNCATE <archivo:tag> <tamaño>");
-        return;
+        return -1;
     }
 
     // Separar file:tag
@@ -27,7 +27,7 @@ void execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
     if (!colon)
     {
         log_error(logger, "[TRUNCATE] [WORKER] Error de sintaxis — Faltante ':' en parámetro '%s'", file_tag);
-        return;
+        return -1;
     }
 
     *colon = '\0';
@@ -39,7 +39,7 @@ void execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
     if (protocol_send_worker_truncate(storage_fd, file, tag, new_size) < 0)
     {
         log_error(logger, "[TRUNCATE] Error al enviar (file='%s', tag='%s')", file, tag);
-        return;
+        return -1;
     }
 
     // Recepción de respuesta
@@ -49,11 +49,12 @@ void execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
     if (recv_status <= 0)
     {
         log_error(logger, "[TRUNCATE] No se recibió respuesta (file='%s', tag='%s')", file, tag);
-        return;
+        return -1;
     }
 
     if (resp != ST_OK)
     {
         log_error(logger, "[TRUNCATE] Error — Código: %u (file='%s', tag='%s')", resp, file, tag);
     }
+    return 0;
 }

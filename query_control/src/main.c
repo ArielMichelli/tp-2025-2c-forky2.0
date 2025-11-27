@@ -104,8 +104,14 @@ int main(int argc, char *argv[])
 
     char *motivo_final = NULL;
     listen_to_master(logger, master_conn, &motivo_final);
-    log_info(logger, "## Query Finalizada - %s",
-             motivo_final ? motivo_final : "Comunicación finalizada sin motivo específico");
+    
+    // Si el motivo empieza con "ERROR", mostrarlo en ROJO para visibilidad
+    if (motivo_final && strstr(motivo_final, "ERROR") == motivo_final) {
+        log_info(logger, "\x1b[1;31m## Query Finalizada - %s\x1b[0m", motivo_final);
+    } else {
+        log_info(logger, "## Query Finalizada - %s",
+                 motivo_final ? motivo_final : "Comunicación finalizada sin motivo específico");
+    }
 
     if (motivo_final != NULL)
     {

@@ -257,19 +257,23 @@ static void *worker_thread(void *arg)
             
             log_info(STORAGE_LOG, "##CREATE '%s' tag='%s' size=%u -> creando archivo real...", file, tag, size);
             
-             if (!storage_create_file(storage_ctx, file, tag)) {
-                log_error(STORAGE_LOG, "Error en storage_create_file para %s:%s", file, tag);
+            bool create_success = storage_create_file(storage_ctx, file, tag);
+            uint8_t response = create_success ? ST_OK : ST_ERROR;
+            
+            if (!create_success) {
+                log_error(STORAGE_LOG, "\x1b[1;31m[STORAGE] Error en storage_create_file para %s:%s - Enviando ST_ERROR (0x%02X)\x1b[0m", file, tag, ST_ERROR);
+            } else {
+                log_info(STORAGE_LOG, "\x1b[1;32m[STORAGE] Archivo de tag '%s' creado correctamente - Enviando ST_OK (0x%02X)\x1b[0m", tag, ST_OK);
             }
 
-            // responder al Worker
-            if (send(fd, (uint8_t[]){ST_OK}, 1, 0) < 0)
+            // Responder al Worker con ST_OK o ST_ERROR
+            if (send(fd, &response, 1, 0) < 0)
             {
+                log_error(STORAGE_LOG, "[STORAGE] Error al enviar respuesta CREATE a Worker");
                 free(file);
                 free(tag);
                 break;
             }
-
-            log_info(STORAGE_LOG, "Archivo de tag '%s' creado correctamente en Files/", tag);
 
             free(file);
             free(tag);

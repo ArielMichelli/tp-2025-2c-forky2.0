@@ -8,14 +8,14 @@
 extern t_memoria_interna *memoria_worker;
 extern uint32_t current_query_id;
 
-void execute_flush(const char *instruccion, t_log *logger, int storage_fd)
+int execute_flush(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Formato: FLUSH ARCHIVO:TAG
     char file_tag[256];
     
     if (sscanf(instruccion, "FLUSH %255s", file_tag) != 1) {
         log_error(logger, "[FLUSH] Formato inválido de instrucción: %s", instruccion);
-        return;
+        return -1;
     }
     
     log_info(logger, "[FLUSH] Persistiendo modificaciones de %s en Storage...", file_tag);
@@ -26,7 +26,7 @@ void execute_flush(const char *instruccion, t_log *logger, int storage_fd)
     if (list_is_empty(paginas_modificadas)) {
         log_info(logger, "[FLUSH] No hay páginas modificadas para %s", file_tag);
         list_destroy(paginas_modificadas);
-        return;
+        return -1;
     }
     
     int paginas_escritas = 0;
@@ -121,7 +121,7 @@ void flush_all_modified_pages(t_log *logger, int storage_fd)
 {
     if (!memoria_worker || !memoria_worker->tablas_paginas) {
         log_debug(logger, "[FLUSH] No hay memoria inicializada o tablas de páginas");
-        return;
+        return -1;
     }
     
     log_info(logger, "[FLUSH] Persistiendo todas las páginas modificadas antes del desalojo...");
@@ -215,4 +215,5 @@ void flush_all_modified_pages(t_log *logger, int storage_fd)
     } else {
         log_debug(logger, "[FLUSH] No había páginas modificadas para persistir");
     }
+    return 0;
 }

@@ -58,39 +58,137 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
         switch (tipo)
         {
         case INST_CREATE:
-            execute_create(instrucciones[i], logger, storage_fd);
+            if (execute_create(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: CREATE falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: CREATE falló en Storage (archivo ya existe) - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_TRUNCATE:
-            execute_truncate(instrucciones[i], logger, storage_fd);
+            if (execute_truncate(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: TRUNCATE falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: TRUNCATE falló en Storage - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_WRITE:
-            execute_write(instrucciones[i], logger, storage_fd);
+            if (execute_write(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: WRITE falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: WRITE falló en Storage (archivo commiteado) - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_READ:
             if (execute_read(instrucciones[i], logger, storage_fd, master_fd) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: READ falló - Terminando query\x1b[0m", query_id);
                 
+                // Construir mensaje de error con detalles de la instrucción
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: READ falló en Storage - Instrucción: %s", 
+                        instrucciones[i]);
+                
                 // Notificar al Master que la query finalizó con ERROR usando OP_WORKER_QUERY_ERROR
-                if (protocol_send_worker_query_error(master_fd, query_id, "ERROR: READ falló en Storage") < 0) {
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
                     log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
                 } else {
                     log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
                 }
                 
+                resultado = -1;  // Marcar error
                 goto query_finished;
             }
             break;
         case INST_FLUSH:
-            execute_flush(instrucciones[i], logger, storage_fd);
+            if (execute_flush(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: FLUSH falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: FLUSH falló en Storage - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_COMMIT:
-            execute_commit(instrucciones[i], logger, storage_fd);
+            if (execute_commit(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: COMMIT falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: COMMIT falló en Storage - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_TAG:
-            execute_tag(instrucciones[i], logger, storage_fd);
+            if (execute_tag(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: TAG falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: TAG falló en Storage (tag ya existe) - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_DELETE:
-            execute_delete(instrucciones[i], logger, storage_fd);
+            if (execute_delete(instrucciones[i], logger, storage_fd) < 0) {
+                log_error(logger, "\x1b[1;31m[ERROR] Query %u: DELETE falló - Terminando query\x1b[0m", query_id);
+                char error_msg[512];
+                snprintf(error_msg, sizeof(error_msg), 
+                        "ERROR: DELETE falló en Storage - Instrucción: %s", 
+                        instrucciones[i]);
+                if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+                    log_error(logger, "[WORKER] Error al notificar error de query %u al Master", query_id);
+                } else {
+                    log_warning(logger, "\x1b[1;33m⚠ Query %u terminó con errores - ERROR enviado al Master\x1b[0m", query_id);
+                }
+                resultado = -1;  // Marcar error
+                goto query_finished;
+            }
             break;
         case INST_END:
             log_info(logger, "\x1b[35m## Query <%u>: - Instrucción realizada: <%s>\x1b[0m",

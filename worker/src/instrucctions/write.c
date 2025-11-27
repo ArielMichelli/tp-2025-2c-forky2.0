@@ -8,7 +8,7 @@
 
 static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger);
 
-void execute_write(const char *instruccion, t_log *logger, int storage_fd)
+int execute_write(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Parseo de instrucción
     char copia[256];
@@ -24,7 +24,7 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     if (!file_tag || !dir_str || !contenido)
     {
         log_error(logger, "[WRITE] Error de sintaxis — Formato esperado: WRITE <file:tag> <dir_base> <contenido>");
-        return;
+        return -1;
     }
 
     // Parseo de parámetros
@@ -36,7 +36,7 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     if (!colon)
     {
         log_error(logger, "[WRITE] Error de sintaxis — Faltante ':' en parámetro '%s'", file_tag);
-        return;
+        return -1;
     }
 
     *colon = '\0';
@@ -59,7 +59,7 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     if (resultado < 0)
     {
         log_error(logger, "[WRITE] Falló escritura — File=%s Tag=%s DirBase=%u", file, tag, dir_base);
-        return;
+        return -1;
     }
 
     // Persistir página modificada al Storage
@@ -68,25 +68,26 @@ void execute_write(const char *instruccion, t_log *logger, int storage_fd)
     void* datos_pagina = malloc(memoria_worker->tamanio_pagina);
     if (!datos_pagina) {
         log_error(logger, "[WRITE] Error asignando memoria para enviar página");
-        return;
+        return -1;
     }
 
     // Leer la página completa desde memoria del Worker
     if (memoria_leer_pagina(file_tag_original, pagina, 0, datos_pagina, memoria_worker->tamanio_pagina) != 0) {
         log_error(logger, "[WRITE] Error leyendo página %u para envío", pagina);
         free(datos_pagina);
-        return;
+        return -1;
     }
 
     // Enviar página completa al Storage
     if (enviar_pagina_storage(storage_fd, file_tag_original, pagina, datos_pagina, logger) != 0) {
         log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando página %u al Storage", pagina);
         free(datos_pagina);
-        return;
+        return -1;
     }
 
     free(datos_pagina);
     log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos y persistidos", len);
+    return 0;  // Éxito
 }
 
 static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger)
@@ -159,5 +160,6 @@ static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t 
     }
 
     log_info(logger, "[WRITE] [STORAGE → WORKER] Página %u persistida correctamente", numero_pagina);
+    return 0;
     return 0;
 }

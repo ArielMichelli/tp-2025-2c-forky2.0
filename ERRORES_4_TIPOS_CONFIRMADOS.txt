@@ -1,0 +1,229 @@
+╔════════════════════════════════════════════════════════════╗
+║                                                            ║
+║   ✅ LOS 4 TIPOS DE ERRORES ESTÁN CONTEMPLADOS            ║
+║                                                            ║
+╚════════════════════════════════════════════════════════════╝
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 1. ESCRITURA_ARCHIVO_COMMITED ✅
+
+Archivo: worker/src/instrucctions/instructions.c (Líneas 93-105)
+Operación: WRITE
+
+Flujo:
+  Storage detecta que archivo está commiteado → ST_ERROR
+  ↓
+  Worker execute_write() detecta ST_ERROR → return -1
+  ↓
+  instructions.c detecta retorno -1 → envía OP_WORKER_QUERY_ERROR
+  ↓
+  Mensaje: "ERROR: WRITE falló en Storage (archivo commiteado) - Instrucción: WRITE ..."
+
+Código:
+```c
+case INST_WRITE:
+    if (execute_write(instrucciones[i], logger, storage_fd) < 0) {
+        log_error(logger, "[ERROR] Query %u: WRITE falló - Terminando query", query_id);
+        char error_msg[512];
+        snprintf(error_msg, sizeof(error_msg), 
+                "ERROR: WRITE falló en Storage (archivo commiteado) - Instrucción: %s", 
+                instrucciones[i]);
+        if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+            log_error(logger, "[WORKER] Error al notificar error");
+        }
+        goto query_finished;
+    }
+```
+
+Propagación:
+  write.c:158 → if (response != ST_OK) return -1
+  write.c:90 → return 0 (éxito)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 2. FILE_EXISTENTE ✅
+
+Archivo: worker/src/instrucctions/instructions.c (Líneas 60-72)
+Operación: CREATE
+
+Flujo:
+  Storage detecta que archivo ya existe → ST_ERROR
+  ↓
+  Worker execute_create() detecta ST_ERROR → return -1
+  ↓
+  instructions.c detecta retorno -1 → envía OP_WORKER_QUERY_ERROR
+  ↓
+  Mensaje: "ERROR: CREATE falló en Storage (archivo ya existe) - Instrucción: CREATE ..."
+
+Código:
+```c
+case INST_CREATE:
+    if (execute_create(instrucciones[i], logger, storage_fd) < 0) {
+        log_error(logger, "[ERROR] Query %u: CREATE falló - Terminando query", query_id);
+        char error_msg[512];
+        snprintf(error_msg, sizeof(error_msg), 
+                "ERROR: CREATE falló en Storage (archivo ya existe) - Instrucción: %s", 
+                instrucciones[i]);
+        if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+            log_error(logger, "[WORKER] Error al notificar error");
+        }
+        goto query_finished;
+    }
+```
+
+Propagación:
+  create.c:48 → if (resp != ST_OK) return -1
+  create.c:55 → return 0 (éxito)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 3. LECTURA_FUERA_DEL_LIMITE ✅
+
+Archivo: worker/src/instrucctions/instructions.c (Líneas 106-122)
+Operación: READ
+
+Flujo:
+  Storage detecta offset > tamaño archivo → ST_ERROR
+  ↓
+  Worker execute_read() detecta ST_ERROR → return -1
+  ↓
+  instructions.c detecta retorno -1 → envía OP_WORKER_QUERY_ERROR
+  ↓
+  Mensaje: "ERROR: READ falló en Storage - Instrucción: READ ..."
+
+Código:
+```c
+case INST_READ:
+    if (execute_read(instrucciones[i], logger, storage_fd, master_fd) < 0) {
+        log_error(logger, "[ERROR] Query %u: READ falló - Terminando query", query_id);
+        char error_msg[512];
+        snprintf(error_msg, sizeof(error_msg), 
+                "ERROR: READ falló en Storage - Instrucción: %s", 
+                instrucciones[i]);
+        if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+            log_error(logger, "[WORKER] Error al notificar error");
+        }
+        goto query_finished;
+    }
+```
+
+Propagación:
+  read.c:190 → if (response != ST_OK) return -1
+  read.c incluye detalles: "Storage reportó error al leer file:tag bloque N"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## 4. TAG_EXISTENTE ✅
+
+Archivo: worker/src/instrucctions/instructions.c (Líneas 155-167)
+Operación: TAG
+
+Flujo:
+  Storage detecta que tag destino ya existe → ST_ERROR
+  ↓
+  Worker execute_tag() detecta ST_ERROR → return -1
+  ↓
+  instructions.c detecta retorno -1 → envía OP_WORKER_QUERY_ERROR
+  ↓
+  Mensaje: "ERROR: TAG falló en Storage (tag ya existe) - Instrucción: TAG ..."
+
+Código:
+```c
+case INST_TAG:
+    if (execute_tag(instrucciones[i], logger, storage_fd) < 0) {
+        log_error(logger, "[ERROR] Query %u: TAG falló - Terminando query", query_id);
+        char error_msg[512];
+        snprintf(error_msg, sizeof(error_msg), 
+                "ERROR: TAG falló en Storage (tag ya existe) - Instrucción: %s", 
+                instrucciones[i]);
+        if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {
+            log_error(logger, "[WORKER] Error al notificar error");
+        }
+        goto query_finished;
+    }
+```
+
+Propagación:
+  tag.c:54 → if (response_code != ST_OK) return -1
+  tag.c:58 → return 0 (éxito)
+  ⚠️  CORREGIDO: Antes no retornaba -1, ahora SÍ
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## RESUMEN DE ARCHIVOS MODIFICADOS:
+
+1. ✅ worker/src/instrucctions/instructions.c
+   - CREATE: Líneas 60-72 (maneja error)
+   - TRUNCATE: Líneas 73-85
+   - WRITE: Líneas 93-105 (maneja error)
+   - READ: Líneas 106-122 (maneja error)
+   - FLUSH: Líneas 125-137
+   - COMMIT: Líneas 140-152
+   - TAG: Líneas 155-167 (maneja error)
+   - DELETE: Líneas 170-182
+
+2. ✅ worker/src/instrucctions/create.c
+   - Línea 48: if (resp != ST_OK) → return -1
+   - Línea 55: return 0 (éxito)
+
+3. ✅ worker/src/instrucctions/write.c
+   - Línea 158: if (response != ST_OK) → return -1
+   - Línea 90: return 0 (éxito) ← AGREGADO
+
+4. ✅ worker/src/instrucctions/read.c
+   - Línea 190: if (response != ST_OK) → return -1
+   - Log mejorado con contexto (file:tag bloque N)
+
+5. ✅ worker/src/instrucctions/tag.c
+   - Línea 55: if (response_code != ST_OK) → return -1 ← CORREGIDO
+   - Línea 58: return 0 (éxito)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## PROTOCOLO DE ERRORES:
+
+Nuevo Opcode: OP_WORKER_QUERY_ERROR (0x18)
+
+Formato del mensaje:
+  [OPCODE:1 byte][query_id:4 bytes][msg_len:4 bytes][error_msg:N bytes]
+
+Funciones:
+  • protocol_send_worker_query_error(fd, query_id, error_msg)
+  • protocol_recv_worker_query_error(fd, *query_id, **error_msg)
+
+Master (master/src/main.c):
+  • Línea ~770-850: Handler para OP_WORKER_QUERY_ERROR
+  • Recibe error → Propaga a Query Control → Libera Worker
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+## TESTS DISPONIBLES:
+
+1. ./test_escritura_commited.sh
+   Query: ESCRITURA_ARCHIVO_COMMITED
+   Prueba: WRITE después de COMMIT
+   Esperado: ❌ ERROR
+
+2. ./test_file_existente.sh
+   Query: FILE_EXISTENTE
+   Prueba: CREATE de archivo existente
+   Esperado: ❌ ERROR
+
+3. ./test_lectura_limite.sh
+   Query: LECTURA_FUERA_DEL_LIMITE
+   Prueba: READ con offset inválido
+   Esperado: ❌ ERROR
+
+4. ./test_tag_existente.sh
+   Query: TAG_EXISTENTE
+   Prueba: TAG hacia destino existente
+   Esperado: ❌ ERROR
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✅ COMPILACIÓN EXITOSA
+✅ TODOS LOS 4 ERRORES CONTEMPLADOS
+✅ PROPAGACIÓN COMPLETA: Storage → Worker → Master → Query Control
+
+🎯 LISTO PARA PRUEBAS DE ERRORES

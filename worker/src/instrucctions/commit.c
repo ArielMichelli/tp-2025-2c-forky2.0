@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 
-void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
+int execute_commit(const char *instruccion, t_log *logger, int storage_fd)
 {
     // Parseo de instrucción
     char copia[256];
@@ -13,7 +13,7 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     char *file_tag = strtok(NULL, " ");
     if (!file_tag) {
         log_error(logger, "[COMMIT] [WORKER] Error de sintaxis — Falta parámetro <File:Tag>");
-        return;
+        return -1;
     }
 
     // Guardar copia del file_tag antes de modificarlo con strtok
@@ -25,7 +25,7 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     char *tag  = strtok(NULL, ":");
     if (!file || !tag) {
         log_error(logger, "[COMMIT] [WORKER] Error de sintaxis — Formato esperado <File:Tag>");
-        return;
+        return -1;
     }
 
     // Ejecución
@@ -37,7 +37,7 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     // Enviar al Storage
     if (protocol_send_worker_commit(storage_fd, file, tag) < 0) {
         log_error(logger, "[COMMIT] Error al enviar — File=%s Tag=%s", file, tag);
-        return;
+        return -1;
     }
 
     // Esperar respuesta
@@ -45,4 +45,5 @@ void execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     if (response_code != ST_OK) {
         log_error(logger, "[COMMIT] Error en commit — File=%s Tag=%s", file, tag);
     }
+    return 0;
 }
