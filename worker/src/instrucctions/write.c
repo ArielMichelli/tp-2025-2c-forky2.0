@@ -161,5 +161,4 @@ static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t 
 
     log_info(logger, "[WRITE] [STORAGE → WORKER] Página %u persistida correctamente", numero_pagina);
     return 0;
-    return 0;
 }

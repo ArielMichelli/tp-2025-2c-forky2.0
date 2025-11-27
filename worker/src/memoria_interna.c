@@ -431,7 +431,7 @@ int memoria_cargar_pagina(t_pagina* pagina) {
         
         if (!file || !tag) {
             log_error(logger, "[Page Fault] Error parseando file:tag '%s'", pagina->file_tag);
-            return NULL;
+            return -1;
         }
         
         uint8_t op = OP_STORAGE_READ;
@@ -450,33 +450,44 @@ int memoria_cargar_pagina(t_pagina* pagina) {
             send(memoria_worker->storage_fd, &block_num_net, 4, MSG_NOSIGNAL) > 0) {
             
             uint8_t response; // variable para la respuesta del storage
-            if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1 && response == ST_OK) {
-                uint32_t data_size_net;
-                if (recv(memoria_worker->storage_fd, &data_size_net, 4, MSG_WAITALL) == 4) {
-                    uint32_t data_size = ntohl(data_size_net);
-                    if (recv(memoria_worker->storage_fd, direccion, data_size, MSG_WAITALL) == (ssize_t)data_size) {
-                        // Éxito: datos cargados desde Storage
-                        if (data_size < memoria_worker->tamanio_pagina) {
-                            memset((char*)direccion + data_size, 0, memoria_worker->tamanio_pagina - data_size);
+            if (recv(memoria_worker->storage_fd, &response, 1, MSG_WAITALL) == 1) {
+                if (response == ST_OK) {
+                    uint32_t data_size_net;
+                    if (recv(memoria_worker->storage_fd, &data_size_net, 4, MSG_WAITALL) == 4) {
+                        uint32_t data_size = ntohl(data_size_net);
+                        if (recv(memoria_worker->storage_fd, direccion, data_size, MSG_WAITALL) == (ssize_t)data_size) {
+                            // Éxito: datos cargados desde Storage
+                            if (data_size < memoria_worker->tamanio_pagina) {
+                                memset((char*)direccion + data_size, 0, memoria_worker->tamanio_pagina - data_size);
+                            }
+                        } else {
+                            // Error al recibir datos
+                            log_error(logger, "[Page Fault] Error al recibir datos desde Storage para página %u", pagina->numero_pagina);
+                            return -1;
                         }
                     } else {
-                        // Error al recibir datos, inicializa todo el marco con ceros
-                        memset(direccion, 0, memoria_worker->tamanio_pagina);
+                        log_error(logger, "[Page Fault] Error al recibir tamaño de datos desde Storage para página %u", pagina->numero_pagina);
+                        return -1;
                     }
                 } else {
-                    memset(direccion, 0, memoria_worker->tamanio_pagina);
+                    // Storage reportó error (ST_ERROR) - la página no existe o está fuera del límite
+                    log_error(logger, "\x1b[1;31m[Page Fault] Storage reportó ST_ERROR (0x%02X) para página %u de %s - Página fuera del límite\x1b[0m", 
+                             response, pagina->numero_pagina, pagina->file_tag);
+                    return -1;
                 }
             } else {
-                // Storage reportó error, inicializa todo el marco con ceros
-                memset(direccion, 0, memoria_worker->tamanio_pagina);
+                log_error(logger, "[Page Fault] Error al recibir respuesta de Storage para página %u", pagina->numero_pagina);
+                return -1;
             }
         } else {
-            // Error de comunicación, inicializa todo el marco con ceros
-            memset(direccion, 0, memoria_worker->tamanio_pagina);
+            // Error de comunicación con Storage
+            log_error(logger, "[Page Fault] Error de comunicación con Storage para página %u", pagina->numero_pagina);
+            return -1;
         }
     } else {
-        // No hay conexión a Storage, inicializa todo el marco con ceros
-        memset(direccion, 0, memoria_worker->tamanio_pagina);
+        // No hay conexión a Storage
+        log_error(logger, "[Page Fault] No hay conexión a Storage para cargar página %u", pagina->numero_pagina);
+        return -1;
     }
     
     return 0;
