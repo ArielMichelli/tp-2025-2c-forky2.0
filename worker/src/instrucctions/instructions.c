@@ -106,7 +106,7 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             }
             break;
         case INST_READ:
-            if (execute_read(instrucciones[i], logger, storage_fd, master_fd) < 0) {
+            if (execute_read(instrucciones[i], logger, storage_fd, master_fd, query_id) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: READ falló - Terminando query\x1b[0m", query_id);
                 
                 // Construir mensaje de error con detalles de la instrucción

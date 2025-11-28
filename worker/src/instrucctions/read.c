@@ -16,7 +16,7 @@
 static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger);
 static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger);
 
-int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd)
+int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd, uint32_t query_id)
 {
     // ========================
     // 🧩 Parseo de instrucción
@@ -111,7 +111,7 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
     // ========================
     // 📤 Envío al Master
     // ========================
-    uint32_t query_id = 1; // TODO: Obtener query_id real desde el contexto
+    // query_id viene como parámetro desde instructions.c
     
     if (protocol_send_worker_read_result(master_fd, query_id, file_tag_completo, buffer, size) < 0) {
         log_error(logger, "[READ] [WORKER → MASTER] Error al enviar resultado de lectura al Master");
