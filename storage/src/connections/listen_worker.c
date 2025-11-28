@@ -107,10 +107,23 @@ static void *worker_thread(void *arg)
             memset(block_buffer, 0, storage_ctx->block_size);
             
             if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer)) {
-                log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR", file, tag, block_num);
-                ssize_t sent = send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                // Determinar el mensaje de error apropiado
+                char error_msg[256];
+                snprintf(error_msg, sizeof(error_msg), "LECTURA_FUERA_DEL_LIMITE: Bloque %u de %s:%s no existe", block_num, file, tag);
+                
+                log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR con mensaje", file, tag, block_num);
+                
+                // Enviar ST_ERROR + longitud del mensaje + mensaje
+                uint8_t st_error = ST_ERROR;
+                ssize_t sent = send(fd, &st_error, 1, 0);
                 if (sent <= 0) {
                     log_error(STORAGE_LOG, "Error enviando ST_ERROR al Worker (errno=%d: %s)", errno, strerror(errno));
+                } else {
+                    // Enviar longitud del mensaje y el mensaje
+                    uint32_t msg_len = strlen(error_msg);
+                    uint32_t msg_len_net = htonl(msg_len);
+                    send_all(fd, &msg_len_net, 4);
+                    send_all(fd, error_msg, msg_len);
                 }
                 free(file);
                 free(tag);
