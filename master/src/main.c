@@ -468,72 +468,6 @@ void *handle_client_thread(void *arg)
                                 client->worker_id, client->socket_conn, op_peek);
                 }
             }
-
-            // Manejo centralizado de ACKs de desalojo (EVICT ACK)
-            if (peek_res > 0 && op_peek == OP_WORKER_EVICT_ACK)
-            {
-                uint32_t evicted_query_id = 0;
-                uint32_t evicted_pc = 0;
-
-                // protocol_recv_worker_evict_ack consumirá el opcode y los 8 bytes siguientes
-                if (protocol_recv_worker_evict_ack(client->socket_conn, &evicted_query_id, &evicted_pc) == 0)
-                {
-                    log_info(logger, "[EVICT] ACK recibido del Worker %u (socket=%d) para Query %u - PC=%u",
-                             client->worker_id, client->socket_conn, evicted_query_id, evicted_pc);
-
-                    // Actualizar la query desalojada (si aún existe)
-                    if (args->query_sessions && args->query_sessions_rwlock && args->queries_by_id)
-                    {
-                        pthread_rwlock_wrlock(args->query_sessions_rwlock);
-
-                        char qkey[16];
-                        snprintf(qkey, sizeof(qkey), "%u", evicted_query_id);
-                        t_query_session *evicted_sess = (t_query_session *)dictionary_get(args->queries_by_id, qkey);
-
-                        if (evicted_sess)
-                        {
-                            evicted_sess->is_active = false;
-                            evicted_sess->pc = evicted_pc;
-                            evicted_sess->worker_socket = -1;
-                            atomic_store(&evicted_sess->ready_since, time(NULL));
-                            log_info(logger, "[EVICT] Query %u actualizada PC=%u y devuelta a READY", evicted_query_id, evicted_pc);
-                        }
-
-                        pthread_rwlock_unlock(args->query_sessions_rwlock);
-                    }
-
-                    // Liberar el worker asociado y limpiar flags de EVICT
-                    if (args->workers_by_socket && args->workers_list_rwlock)
-                    {
-                        pthread_rwlock_wrlock(args->workers_list_rwlock);
-
-                        char wkey[16];
-                        snprintf(wkey, sizeof(wkey), "%d", client->socket_conn);
-                        t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, wkey);
-
-                        if (winfo)
-                        {
-                            winfo->is_busy = false;
-                            winfo->awaiting_evict_response = false;
-                            winfo->evict_request_time = 0;
-                            log_info(logger, "[EVICT] Worker %u (socket=%d) liberado tras ACK de evict", winfo->worker_id, winfo->socket_conn);
-                        }
-
-                        pthread_rwlock_unlock(args->workers_list_rwlock);
-                    }
-
-                    // Señalizar scheduler: query desalojada retornó a READY con worker disponible
-                    if (args->scheduler_mutex && args->scheduler_cond) {
-                        pthread_mutex_lock(args->scheduler_mutex);
-                        pthread_cond_signal(args->scheduler_cond);
-                        pthread_mutex_unlock(args->scheduler_mutex);
-                    }
-                }
-                else
-                {
-                    log_warning(logger, "[EVICT] Error al recibir OP_WORKER_EVICT_ACK completo del Worker %u (socket=%d)", client->worker_id, client->socket_conn);
-                }
-            }
             else if (peek_res == 0)
             {
                 // Socket cerrado limpiamente (FIN recibido)
@@ -1306,31 +1240,86 @@ void *scheduler_priority_thread(void *arg)
             
             // DESALOJO: enviar OP_MASTER_EVICT
             if (worker_to_evict_from)
-            {
-                if (protocol_send_master_evict(worker_to_evict_from->socket_conn, evict_query_id) == 0)
                 {
-                    // Marcamos que estamos esperando ACK asíncrono; el handler de conexión consumirá el ACK
-                    pthread_rwlock_wrlock(workers_list_rwlock);
-                    worker_to_evict_from->awaiting_evict_response = true;
-                    worker_to_evict_from->evict_request_time = time(NULL);
-                    pthread_rwlock_unlock(workers_list_rwlock);
-
-                    // Liberar inmediatamente la query para permitir reasignación (el ACK actualizará el PC)
-                    pthread_rwlock_wrlock(query_sessions_rwlock);
-                    active_query_to_evict->is_active = false;
-                    active_query_to_evict->worker_socket = -1;
-                    atomic_store(&active_query_to_evict->ready_since, time(NULL));
-                    pthread_rwlock_unlock(query_sessions_rwlock);
-
-                    log_info(logger, "[EVICT] Solicitud enviada al Worker %u (socket=%d) para desalojar Query %u",
-                             worker_to_evict_from->worker_id, worker_to_evict_from->socket_conn, evict_query_id);
+                    if (protocol_send_master_evict(worker_to_evict_from->socket_conn, 
+                                                   evict_query_id) == 0)
+                    {
+                        // Esperar ACK con PC actualizado (timeout de 5 segundos)
+                        uint32_t evicted_query_id = 0;
+                        uint32_t evicted_pc = 0;
+                        
+                        int evict_result = protocol_recv_worker_evict_ack_timeout(
+                            worker_to_evict_from->socket_conn,
+                            &evicted_query_id, 
+                            &evicted_pc,
+                            30000  // 30 segundos timeout (ajustado para soportar retardos en Storage)
+                        );
+                        
+                        if (evict_result == 0)
+                        {
+                            // ACK recibido exitosamente - Consolidar actualización de query y worker
+                            pthread_rwlock_wrlock(query_sessions_rwlock);
+                            pthread_rwlock_wrlock(workers_list_rwlock);
+                            
+                            // Actualizar la query desalojada
+                            active_query_to_evict->is_active = false;
+                            active_query_to_evict->pc = evicted_pc;
+                            atomic_store(&active_query_to_evict->ready_since, time(NULL));
+                            active_query_to_evict->worker_socket = -1;
+                            
+                            // Liberar el worker y limpiar flag de awaiting_evict_response
+                            worker_to_evict_from->is_busy = false;
+                            worker_to_evict_from->awaiting_evict_response = false;
+                            worker_to_evict_from->evict_request_time = 0;
+                            
+                            pthread_rwlock_unlock(workers_list_rwlock);
+                            pthread_rwlock_unlock(query_sessions_rwlock);
+                            
+                            // Log obligatorio: Desalojo exitoso por PRIORIDAD
+                            log_info(logger, 
+                                "## Se desaloja la Query %u (%u) del Worker %u - Motivo: PRIORIDAD",
+                                evicted_query_id, active_query_to_evict->priority, worker_to_evict_from->worker_id);
+                            
+                            // Señalizar scheduler: query desalojada retornó a READY con worker disponible
+                            if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
+                                pthread_mutex_lock(scheduler_args->scheduler_mutex);
+                                pthread_cond_signal(scheduler_args->scheduler_cond);
+                                pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+                            }
+                        }
+                        else
+                        {
+                            // Timeout o error: el Worker no respondió
+                            log_error(logger, "[EVICT] ✗ Timeout esperando ACK de Worker %u para Query %u - Worker marcado como problemático",
+                                     worker_to_evict_from->worker_id, evict_query_id);
+                            
+                            // CRÍTICO: NO liberar el worker - sigue ocupado procesando la query original
+                            // Marcar que está esperando respuesta de EVICT para que Watchdog no lo libere
+                            pthread_rwlock_wrlock(workers_list_rwlock);
+                            worker_to_evict_from->awaiting_evict_response = true;
+                            worker_to_evict_from->evict_request_time = time(NULL); // Timestamp del EVICT
+                            pthread_rwlock_unlock(workers_list_rwlock);
+                            
+                            // Si lo liberamos, FASE 4 lo reasignará inmediatamente creando race condition
+                            pthread_rwlock_wrlock(query_sessions_rwlock);
+                            
+                            // Solo liberar la query (el worker sigue busy hasta que responda o se desconecte)
+                            active_query_to_evict->is_active = false;
+                            active_query_to_evict->worker_socket = -1;
+                            atomic_store(&active_query_to_evict->ready_since, time(NULL));
+                            
+                            pthread_rwlock_unlock(query_sessions_rwlock);
+                            
+                            log_warning(logger, "[EVICT] Query %u retornada a estado READY - Worker %u sigue ocupado (awaiting_evict_response=true)",
+                                       evict_query_id, worker_to_evict_from->worker_id);
+                        }
+                    }
+                    else
+                    {
+                        log_error(logger, "[EVICT] ✗ Error al enviar solicitud de desalojo al Worker %u",
+                                 worker_to_evict_from->worker_id);
+                    }
                 }
-                else
-                {
-                    log_error(logger, "[EVICT] ✗ Error al enviar solicitud de desalojo al Worker %u",
-                             worker_to_evict_from->worker_id);
-                }
-            }
         }  // Cierre del if (!has_available_worker ...) de FASE 3
 
         // FASE 4: Asignar query más prioritaria a worker disponible
