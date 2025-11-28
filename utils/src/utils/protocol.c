@@ -4,9 +4,10 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <sys/time.h> 
 
 #ifndef MSG_NOSIGNAL
-#define MSG_NOSIGNAL 0
 #endif
 
 // Worker -> Storage
@@ -334,14 +335,16 @@ int protocol_recv_query_read_message(int fd, uint32_t* out_query_id, char** out_
 }
 
 
-int protocol_send_storage_delete(int fd, const char* file_tag) {
+int protocol_send_storage_delete(int fd, const char* file_tag, uint32_t query_id) {
     uint8_t op = OP_STORAGE_DELETE;
+    uint32_t query_net = htonl(query_id);
     uint32_t len = strlen(file_tag);
     uint32_t len_net = htonl(len);
 
-    if (send(fd, &op, sizeof(uint8_t), 0) <= 0) return -1;
-    if (send(fd, &len_net, sizeof(uint32_t), 0) <= 0) return -1;
-    if (send(fd, file_tag, len, 0) <= 0) return -1;
+    if (send(fd, &op,        1,           MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_net, 4,           MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &len_net,   4,           MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, file_tag,   len,         MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
 }
@@ -373,14 +376,16 @@ int protocol_recv_storage_response(int fd) {
     return op_code; 
 }
 
-int protocol_send_worker_create(int fd, const char *file, const char *tag, uint32_t size)
+int protocol_send_worker_create(int fd, const char *file, const char *tag, uint32_t size, uint32_t query_id)
 {
     uint8_t  op   = OP_STORAGE_CREATE;
+    uint32_t query_id_net = htonl(query_id); 
     uint32_t f_len = htonl(strlen(file));
     uint32_t t_len = htonl(strlen(tag));
     uint32_t size_net = htonl(size);
 
     if (send(fd, &op,       1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &f_len,    4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, file, strlen(file), MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &t_len,    4, MSG_NOSIGNAL) <= 0) return -1;
@@ -390,9 +395,13 @@ int protocol_send_worker_create(int fd, const char *file, const char *tag, uint3
     return 0;
 }
 
-int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_t *out_size)
+int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_t *out_size, uint32_t *out_query_id)
 {
-    uint32_t f_len_net, t_len_net, size_net;
+    uint32_t query_id_net, f_len_net, t_len_net, size_net;
+
+    //Leer query_id
+    if (recv_all(fd, &query_id_net, 4) <= 0) return -1;
+    if (out_query_id) *out_query_id = ntohl(query_id_net);
 
     /* file */
     if (recv_all(fd, &f_len_net, 4) <= 0) return -1;
@@ -421,16 +430,18 @@ int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_
 
 
 
-int protocol_send_worker_commit(int fd, const char *file, const char *tag)
+int protocol_send_worker_commit(int fd, const char *file, const char *tag, uint32_t query_id)
 {
-    uint8_t  op   = OP_STORAGE_COMMIT;
-    uint32_t f_len = htonl(strlen(file));
-    uint32_t t_len = htonl(strlen(tag));
+    uint8_t  op          = OP_STORAGE_COMMIT;
+    uint32_t query_net   = htonl(query_id);
+    uint32_t f_len_net   = htonl(strlen(file));
+    uint32_t t_len_net   = htonl(strlen(tag));
 
-    if (send(fd, &op,    1, MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, &f_len, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &op,        1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &f_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, file, strlen(file), MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, &t_len, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &t_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, tag,  strlen(tag),  MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
@@ -465,19 +476,21 @@ int protocol_recv_worker_commit(int fd, char **out_file, char **out_tag)
     return 0;
 }
 
-int protocol_send_worker_truncate(int fd, const char *file, const char *tag, uint32_t new_size)
+int protocol_send_worker_truncate(int fd, const char *file, const char *tag, uint32_t new_size, uint32_t query_id)
 {
-    uint8_t  op       = OP_STORAGE_TRUNCATE;
-    uint32_t f_len    = htonl(strlen(file));
-    uint32_t t_len    = htonl(strlen(tag));
-    uint32_t size_net = htonl(new_size);
+    uint8_t  op        = OP_STORAGE_TRUNCATE;
+    uint32_t query_net = htonl(query_id);
+    uint32_t f_len_net = htonl(strlen(file));
+    uint32_t t_len_net = htonl(strlen(tag));
+    uint32_t size_net  = htonl(new_size);
 
-    if (send(fd, &op,       1, MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, &f_len,    4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &op,        1, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &query_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &f_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, file, strlen(file), MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, &t_len,    4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &t_len_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, tag,  strlen(tag),  MSG_NOSIGNAL) <= 0) return -1;
-    if (send(fd, &size_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &size_net,  4, MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
 }
@@ -518,26 +531,33 @@ int protocol_recv_worker_truncate(int fd, char **out_file, char **out_tag, uint3
 /* ------------------------------------------------------------------ */
 /* ENVÍO  TAG  (worker -> storage)                                    */
 /* ------------------------------------------------------------------ */
-int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig, const char *file_dst,  const char *tag_dst)
+int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig,
+                             const char *file_dst,  const char *tag_dst, uint32_t query_id)
 {
-    uint8_t  op = OP_STORAGE_TAG;
+    uint8_t  op        = OP_STORAGE_TAG;
+    uint32_t query_net = htonl(query_id);
 
-    uint32_t fo_len = htonl(strlen(file_orig));
-    uint32_t to_len = htonl(strlen(tag_orig));
-    uint32_t fd_len = htonl(strlen(file_dst));
-    uint32_t td_len = htonl(strlen(tag_dst));
+    uint32_t fo_len_net = htonl(strlen(file_orig));
+    uint32_t to_len_net = htonl(strlen(tag_orig));
+    uint32_t fd_len_net = htonl(strlen(file_dst));
+    uint32_t td_len_net = htonl(strlen(tag_dst));
 
 #define CHK(x)  do { if ((x) <= 0) return -1; } while(0)
 
     CHK(send(fd, &op,        1, MSG_NOSIGNAL));
-    CHK(send(fd, &fo_len,    4, MSG_NOSIGNAL));
-    CHK(send(fd, file_orig,  strlen(file_orig), MSG_NOSIGNAL));
-    CHK(send(fd, &to_len,    4, MSG_NOSIGNAL));
-    CHK(send(fd, tag_orig,   strlen(tag_orig),  MSG_NOSIGNAL));
-    CHK(send(fd, &fd_len,    4, MSG_NOSIGNAL));
-    CHK(send(fd, file_dst,   strlen(file_dst),  MSG_NOSIGNAL));
-    CHK(send(fd, &td_len,    4, MSG_NOSIGNAL));
-    CHK(send(fd, tag_dst,    strlen(tag_dst),   MSG_NOSIGNAL));
+    CHK(send(fd, &query_net, 4, MSG_NOSIGNAL));
+
+    CHK(send(fd, &fo_len_net, 4, MSG_NOSIGNAL));
+    CHK(send(fd, file_orig,   strlen(file_orig), MSG_NOSIGNAL));
+
+    CHK(send(fd, &to_len_net, 4, MSG_NOSIGNAL));
+    CHK(send(fd, tag_orig,    strlen(tag_orig),  MSG_NOSIGNAL));
+
+    CHK(send(fd, &fd_len_net, 4, MSG_NOSIGNAL));
+    CHK(send(fd, file_dst,    strlen(file_dst),  MSG_NOSIGNAL));
+
+    CHK(send(fd, &td_len_net, 4, MSG_NOSIGNAL));
+    CHK(send(fd, tag_dst,     strlen(tag_dst),   MSG_NOSIGNAL));
 
 #undef CHK
     return 0;

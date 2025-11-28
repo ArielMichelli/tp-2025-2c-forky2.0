@@ -40,7 +40,7 @@ void bitmap_manager_destroy(t_bitmap_manager* manager);
  * @param manager Bitmap manager
  * @return Número del bloque reservado, o -1 si no hay bloques libres
  */
-int reservar_bloque_libre(t_bitmap_manager* manager);
+int reservar_bloque_libre(t_bitmap_manager* manager, uint32_t query_id);
 
 /**
  * Encuentra el primer bloque libre en el bitmap (función auxiliar).
@@ -64,7 +64,7 @@ bool bitmap_set_block_used(t_bitmap_manager* manager, uint32_t block_num);
  * @param numero Número de bloque a liberar
  * @return true si fue exitoso, false en caso contrario
  */
-bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero);
+bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero, uint32_t query_id);
 
 /**
  * Marca un bloque como libre en el bitmap (función auxiliar).

@@ -37,8 +37,10 @@ int execute_tag(const char *instruccion, t_log *logger, int storage_fd)
         return -1;
     }
 
+    uint32_t query_id = 0;
+
     // Envío de solicitud al Storage
-    if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig, file_dst, tag_dst) < 0) {
+    if (protocol_send_worker_tag(storage_fd, file_orig, tag_orig, file_dst, tag_dst, query_id) < 0) {
         log_error(logger, "[TAG] Error al enviar", errno);
         return -1;
     }

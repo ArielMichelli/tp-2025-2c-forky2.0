@@ -76,7 +76,10 @@ size_t send_all(int fd, const void *buf, size_t len);
 int protocol_send_worker_handshake(int fd, uint32_t worker_id);
 int protocol_recv_storage_handshake_ok(int fd, uint32_t *out_block_size);
 
-int protocol_send_storage_delete(int fd, const char *file_tag);
+int protocol_send_worker_create(int fd, const char *file, const char *tag, uint32_t size, uint32_t query_id);
+int protocol_recv_worker_create(int fd, char **out_file, char **out_tag, uint32_t *out_size, uint32_t *out_query_id);
+
+int protocol_send_storage_delete(int fd, const char* file_tag, uint32_t query_id);
 int protocol_send_storage_tag(int fd, const char *origen, const char *destino);
 
 int protocol_recv_worker_handshake(int fd, uint32_t *out_worker_id);
@@ -121,13 +124,12 @@ int protocol_recv_worker_query_finished(int fd, uint32_t *out_query_id);
 int protocol_send_worker_query_error(int fd, uint32_t query_id, const char *error_msg);
 int protocol_recv_worker_query_error(int fd, uint32_t *out_query_id, char **out_error_msg);
 
-int protocol_send_worker_commit(int fd, const char *file, const char *tag);
+int protocol_send_worker_commit(int fd, const char *file, const char *tag, uint32_t query_id);
 int protocol_recv_worker_commit(int fd, char **out_file, char **out_tag);
-int protocol_send_worker_truncate(int fd, const char *file, const char *tag, uint32_t new_size);
+int protocol_send_worker_truncate(int fd, const char *file, const char *tag, uint32_t new_size, uint32_t query_id);
 int protocol_recv_worker_truncate(int fd, char **out_file, char **out_tag, uint32_t *out_new_size);
 
-int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig, const char *file_dst,  const char *tag_dst);
-
+int protocol_send_worker_tag(int fd, const char *file_orig, const char *tag_orig, const char *file_dst,  const char *tag_dst, uint32_t query_id);
 int protocol_recv_worker_tag(int fd, char **out_file_orig, char **out_tag_orig, char **out_file_dst,  char **out_tag_dst);
 
 size_t recv_all(int fd, void *buf, size_t len);

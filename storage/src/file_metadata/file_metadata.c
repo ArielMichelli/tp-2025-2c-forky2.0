@@ -185,7 +185,7 @@ void file_metadata_destroy(t_file_tag_metadata* metadata) {
 // Crea un hard link de bloque lógico a bloque físico
 bool create_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               uint32_t physical_block_num, t_log* logger) {
+                               uint32_t physical_block_num, t_log* logger, uint32_t query_id) {
     char logical_path[512];
     char physical_path[512];
     
@@ -212,16 +212,15 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    // Log obligatorio
-    extern uint32_t current_query_id;
-    log_info(logger, "##%u - %s:%s Se agregó el hard link del bloque lógico %u al bloque físico %u", current_query_id++, file_name, tag_name, logical_block_num, physical_block_num);
+    // Log obligatorio con id query
+    log_info(logger, "##%u - %s:%s Se agregó el hard link del bloque lógico %u al bloque físico %u", query_id, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 
 // Elimina un hard link de bloque lógico
 bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               uint32_t physical_block_num, t_log* logger) {
+                               uint32_t physical_block_num, t_log* logger, uint32_t query_id) {
     char logical_path[512];
     
     snprintf(logical_path, sizeof(logical_path),
@@ -240,9 +239,7 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
     }
     
     // Log obligatorio con bloque físico
-    extern uint32_t current_query_id;
-    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u", 
-             current_query_id++, file_name, tag_name, logical_block_num, physical_block_num);
+    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u", query_id, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 

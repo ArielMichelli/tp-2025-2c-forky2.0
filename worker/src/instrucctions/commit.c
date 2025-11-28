@@ -2,7 +2,7 @@
 #include <string.h>
 #include <stdio.h>
 
-int execute_commit(const char *instruccion, t_log *logger, int storage_fd)
+int execute_commit(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id)
 {
     // Parseo de instrucción
     char copia[256];
@@ -35,7 +35,7 @@ int execute_commit(const char *instruccion, t_log *logger, int storage_fd)
     execute_flush(flush_instruction, logger, storage_fd);
 
     // Enviar al Storage
-    if (protocol_send_worker_commit(storage_fd, file, tag) < 0) {
+    if (protocol_send_worker_commit(storage_fd, file, tag, query_id) < 0) {
         log_error(logger, "[COMMIT] Error al enviar — File=%s Tag=%s", file, tag);
         return -1;
     }

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <sys/socket.h>
 
-int execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
+int execute_truncate(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id)
 {
     // Parseo de instrucción
     char copia[256];
@@ -36,7 +36,7 @@ int execute_truncate(const char *instruccion, t_log *logger, int storage_fd)
     uint32_t new_size = (uint32_t)atoi(size_str);
 
     // Envío al Storage
-    if (protocol_send_worker_truncate(storage_fd, file, tag, new_size) < 0)
+    if (protocol_send_worker_truncate(storage_fd, file, tag, new_size, query_id) < 0) 
     {
         log_error(logger, "[TRUNCATE] Error al enviar (file='%s', tag='%s')", file, tag);
         return -1;
