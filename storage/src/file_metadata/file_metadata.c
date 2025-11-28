@@ -68,7 +68,7 @@ bool create_tag_directory(const char* punto_montaje, const char* file_name,
         return false;
     }
     
-    log_info(logger, "Tag creado: %s/%s", file_name, tag_name);
+    log_trace(logger, "[DEBUG] Tag creado en FS: %s/%s", file_name, tag_name);
     return true;
 }
 
