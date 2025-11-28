@@ -384,6 +384,8 @@ void *handle_client_thread(void *arg)
                     worker_info->worker_id = worker_id;
                     worker_info->socket_conn = client->socket_conn;
                     worker_info->is_busy = false;
+                    worker_info->awaiting_evict_response = false;
+                    worker_info->evict_request_time = 0;
 
                     if (args->workers_list && args->workers_list_rwlock && args->workers_by_socket)
                     {
@@ -441,8 +443,10 @@ void *handle_client_thread(void *arg)
                     t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
                     if (winfo) {
                         winfo->is_busy = false;
-                        log_info(logger, "[WORKER_MSG] Worker %u liberado (estaba busy=%d)", 
-                                 client->worker_id, winfo->is_busy);
+                        winfo->awaiting_evict_response = false; // Limpiar flag de EVICT pendiente
+                        winfo->evict_request_time = 0;
+                        log_info(logger, "[WORKER_MSG] Worker %u liberado (was busy, awaiting_evict cleared)", 
+                                 client->worker_id);
                     }
                     pthread_rwlock_unlock(args->workers_list_rwlock);
                 }
@@ -479,8 +483,10 @@ void *handle_client_thread(void *arg)
                     t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, key);
                     if (winfo) {
                         winfo->is_busy = false;
-                        log_info(logger, "[WORKER_MSG] Worker %u liberado (estaba busy=%d)", 
-                                 client->worker_id, winfo->is_busy);
+                        winfo->awaiting_evict_response = false; // Limpiar flag de EVICT pendiente
+                        winfo->evict_request_time = 0;
+                        log_info(logger, "[WORKER_MSG] Worker %u liberado (was busy, awaiting_evict cleared)", 
+                                 client->worker_id);
                     }
                     pthread_rwlock_unlock(args->workers_list_rwlock);
                 }
@@ -641,6 +647,11 @@ void *handle_client_thread(void *arg)
                         }
                         
                         free(formatted_message);
+                    }
+                    else if (!session)
+                    {
+                        log_error(logger, "[✗] Query %u: NO SE ENCONTRÓ la sesión al recibir READ del Worker %u - READ descartado",
+                                 query_id, client->worker_id);
                     }
 
                     if (file_tag)
@@ -1241,7 +1252,7 @@ void *scheduler_priority_thread(void *arg)
                             worker_to_evict_from->socket_conn,
                             &evicted_query_id, 
                             &evicted_pc,
-                            5000  // 5 segundos timeout
+                            30000  // 30 segundos timeout (ajustado para soportar retardos en Storage)
                         );
                         
                         if (evict_result == 0)
@@ -1256,8 +1267,10 @@ void *scheduler_priority_thread(void *arg)
                             atomic_store(&active_query_to_evict->ready_since, time(NULL));
                             active_query_to_evict->worker_socket = -1;
                             
-                            // Liberar el worker
+                            // Liberar el worker y limpiar flag de awaiting_evict_response
                             worker_to_evict_from->is_busy = false;
+                            worker_to_evict_from->awaiting_evict_response = false;
+                            worker_to_evict_from->evict_request_time = 0;
                             
                             pthread_rwlock_unlock(workers_list_rwlock);
                             pthread_rwlock_unlock(query_sessions_rwlock);
@@ -1281,6 +1294,12 @@ void *scheduler_priority_thread(void *arg)
                                      worker_to_evict_from->worker_id, evict_query_id);
                             
                             // CRÍTICO: NO liberar el worker - sigue ocupado procesando la query original
+                            // Marcar que está esperando respuesta de EVICT para que Watchdog no lo libere
+                            pthread_rwlock_wrlock(workers_list_rwlock);
+                            worker_to_evict_from->awaiting_evict_response = true;
+                            worker_to_evict_from->evict_request_time = time(NULL); // Timestamp del EVICT
+                            pthread_rwlock_unlock(workers_list_rwlock);
+                            
                             // Si lo liberamos, FASE 4 lo reasignará inmediatamente creando race condition
                             pthread_rwlock_wrlock(query_sessions_rwlock);
                             
@@ -1291,7 +1310,7 @@ void *scheduler_priority_thread(void *arg)
                             
                             pthread_rwlock_unlock(query_sessions_rwlock);
                             
-                            log_warning(logger, "[EVICT] Query %u retornada a estado READY - Worker %u sigue ocupado (timeout)",
+                            log_warning(logger, "[EVICT] Query %u retornada a estado READY - Worker %u sigue ocupado (awaiting_evict_response=true)",
                                        evict_query_id, worker_to_evict_from->worker_id);
                         }
                     }
@@ -1726,12 +1745,32 @@ void* watchdog_thread(void* arg) {
                 }
                 
                 // Worker marcado como ocupado pero sin query activa -> corregir inconsistencia
+                // PERO: NO liberar si está esperando respuesta de EVICT (SALVO que lleve demasiado tiempo)
                 if (!has_active_query) {
-                    log_warning(logger, 
-                        "[WATCHDOG] ⚠ Worker %u (socket=%d) marcado ocupado sin query activa - Liberando",
-                        winfo->worker_id, winfo->socket_conn);
-                    winfo->is_busy = false;
-                    stale_workers_fixed++;
+                    if (winfo->awaiting_evict_response) {
+                        // Chequear si el EVICT lleva demasiado tiempo sin respuesta
+                        int evict_elapsed = (int)difftime(now, winfo->evict_request_time);
+                        if (evict_elapsed > 40) {
+                            // Más de 40 segundos esperando EVICT ACK - liberar forzosamente
+                            log_warning(logger, 
+                                "[WATCHDOG] ⚠ Worker %u (socket=%d) esperando EVICT ACK por %ds - Liberando forzosamente",
+                                winfo->worker_id, winfo->socket_conn, evict_elapsed);
+                            winfo->is_busy = false;
+                            winfo->awaiting_evict_response = false;
+                            winfo->evict_request_time = 0;
+                            stale_workers_fixed++;
+                        } else {
+                            log_debug(logger, 
+                                "[WATCHDOG] Worker %u (socket=%d) busy sin query activa pero awaiting_evict_response=true (%ds) - NO liberando aún",
+                                winfo->worker_id, winfo->socket_conn, evict_elapsed);
+                        }
+                    } else {
+                        log_warning(logger, 
+                            "[WATCHDOG] ⚠ Worker %u (socket=%d) marcado ocupado sin query activa - Liberando",
+                            winfo->worker_id, winfo->socket_conn);
+                        winfo->is_busy = false;
+                        stale_workers_fixed++;
+                    }
                 }
             }
             

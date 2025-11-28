@@ -54,6 +54,8 @@ typedef struct {
     uint32_t worker_id;
     int socket_conn;
     bool is_busy;
+    bool awaiting_evict_response; // Worker fue enviado EVICT y aún no respondió ACK
+    time_t evict_request_time; // Timestamp cuando se envió EVICT (0 si no hay pedido pendiente)
 } t_worker_info;
 
 typedef struct {
