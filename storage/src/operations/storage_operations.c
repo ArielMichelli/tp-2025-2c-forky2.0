@@ -14,12 +14,8 @@
 #define _GNU_SOURCE
 #endif
 
-// Variable global para query_id (usada en logs obligatorios)
-uint32_t current_query_id = 1;
-
 // Inicializa el contexto del Storage
-t_storage_context* storage_context_init(const char* punto_montaje, uint32_t block_size,
-                                       uint32_t num_blocks, t_log* logger) {
+t_storage_context* storage_context_init(const char* punto_montaje, uint32_t block_size, uint32_t num_blocks, t_log* logger) {
     t_storage_context* ctx = malloc(sizeof(t_storage_context));
     if (!ctx) return NULL;
     
@@ -64,7 +60,7 @@ void storage_context_destroy(t_storage_context* ctx) {
 }
 
 // CREATE: Crear un nuevo File con un Tag inicial
-bool storage_create_file(t_storage_context* ctx, const char* file_name, const char* tag_name) {
+bool storage_create_file(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000); // convertir ms a microsegundos
@@ -84,14 +80,13 @@ bool storage_create_file(t_storage_context* ctx, const char* file_name, const ch
     }
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - File Creado %s:%s", current_query_id++, file_name, tag_name);
+    log_info(ctx->logger, "##%u - File Creado %s:%s", query_id, file_name, tag_name);
     
     return true;
 }
 
 // TRUNCATE: Modificar el tamaño de un File:Tag
-bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
-                           const char* tag_name, uint32_t new_size) {
+bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t new_size, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -128,7 +123,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
         
         for (uint32_t i = old_blocks; i < new_blocks; i++) {
             // Reservar bloque libre del bitmap
-            int physical_block = reservar_bloque_libre(ctx->bitmap);
+            int physical_block = reservar_bloque_libre(ctx->bitmap, query_id);
             if (physical_block == -1) {
                 log_error(ctx->logger, "No hay bloques físicos libres para asignar");
                 file_metadata_destroy(metadata);
@@ -136,8 +131,8 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
             }
 
             // Crear hard link 
-            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, (uint32_t)physical_block, ctx->logger)) {
-                liberar_bloque(ctx->bitmap, (uint32_t)physical_block); // Si falla, liberar el bloque reservado
+            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, (uint32_t)physical_block, ctx->logger, query_id)) {
+                liberar_bloque(ctx->bitmap, (uint32_t)physical_block, query_id); // Si falla, liberar el bloque reservado
                 file_metadata_destroy(metadata);
                 return false;
             }
@@ -147,8 +142,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
             *block_num = (uint32_t)physical_block;
             list_add(metadata->blocks, block_num);
 
-            log_debug(ctx->logger, "Bloque lógico %u -> bloque físico %d (hard link creado)", 
-                     i, physical_block);
+            log_debug(ctx->logger, "Bloque lógico %u -> bloque físico %d (hard link creado)", i, physical_block);
         }
         
     } else if (new_blocks < old_blocks) {
@@ -162,27 +156,25 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
             free(block_num_ptr);
             
             // Eliminar hard link
-            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger);
+            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger, query_id);
             
             // Verificar si el bloque físico puede liberarse
             // Contar cuántos links tiene (usando stat)
             char physical_path[512];
-            snprintf(physical_path, sizeof(physical_path), "%s/physical_blocks/block%04u.dat",
-                     ctx->punto_montaje, physical_block);
+            snprintf(physical_path, sizeof(physical_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, physical_block);
             
             struct stat st;
             if (stat(physical_path, &st) == 0) {
                 // st_nlink es la cantidad de hard links
                 if (st.st_nlink == 1) {
                     // Solo queda un link (el archivo físico original), liberar
-                    if (liberar_bloque(ctx->bitmap, physical_block)) {
+                    if (liberar_bloque(ctx->bitmap, physical_block, query_id)) {
                         log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
                     } else {
                         log_warning(ctx->logger, "Error al liberar bloque físico %u", physical_block);
                     }
                 } else {
-                    log_debug(ctx->logger, "Bloque físico %u sigue referenciado (%ld links)", 
-                             physical_block, st.st_nlink - 1);
+                    log_debug(ctx->logger, "Bloque físico %u sigue referenciado (%ld links)", physical_block, st.st_nlink - 1);
                 }
             }
         }
@@ -193,8 +185,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name,
     write_metadata(metadata, ctx->logger);
     
     // Log obligatorio  
-    log_info(ctx->logger, "##%u - File Truncado %s:%s - Tamaño: %u", 
-             current_query_id++, file_name, tag_name, new_size);
+    log_info(ctx->logger, "##%u - File Truncado %s:%s - Tamaño: %u", query_id, file_name, tag_name, new_size);
     
     
     file_metadata_destroy(metadata);
@@ -236,8 +227,7 @@ static bool copy_directory_recursive(const char* src, const char* dst, t_log* lo
             } else {
                 // Copiar archivo (hacer hard link)
                 if (link(src_path, dst_path) != 0) {
-                    log_error(logger, "Error al copiar '%s' a '%s': %s", 
-                             src_path, dst_path, strerror(errno));
+                    log_error(logger, "Error al copiar '%s' a '%s': %s", src_path, dst_path, strerror(errno));
                     closedir(dir);
                     return false;
                 }
@@ -250,9 +240,7 @@ static bool copy_directory_recursive(const char* src, const char* dst, t_log* lo
 }
 
 // TAG: Crear copia de un Tag
-bool storage_tag_file(t_storage_context* ctx, const char* file_origen,
-                     const char* tag_origen, const char* file_destino, 
-                     const char* tag_destino) {
+bool storage_tag_file(t_storage_context* ctx, const char* file_origen,const char* tag_origen, const char* file_destino, const char* tag_destino, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -298,14 +286,13 @@ bool storage_tag_file(t_storage_context* ctx, const char* file_origen,
     }
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Tag creado %s:%s", 
-             current_query_id++, file_destino, tag_destino);
+    log_info(ctx->logger, "##%u - Tag creado %s:%s", query_id, file_destino, tag_destino);
     
     return true;
 }
 
 // COMMIT: Confirmar un Tag con deduplicación
-bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const char* tag_name) {
+bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -337,8 +324,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
         
         // Leer contenido del bloque físico
         char block_path[512];
-        snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",
-                 ctx->punto_montaje, current_physical_block);
+        snprintf(block_path, sizeof(block_path), "%s/physical_blocks/block%04u.dat",ctx->punto_montaje, current_physical_block);
         
         FILE* f = fopen(block_path, "rb");
         if (!f) continue;
@@ -356,29 +342,27 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
         if (existing_block >= 0 && (uint32_t)existing_block != current_physical_block) {
             // Deduplicación: reapuntar al bloque existente
             // Log obligatorio de deduplicación
-            log_info(ctx->logger, "##%u - %s:%s Bloque Lógico %d se reasigna de %u a %u",
-                     current_query_id++, file_name, tag_name, i, current_physical_block, existing_block);
+            log_info(ctx->logger, "##%u - %s:%s Bloque Lógico %d se reasigna de %u a %u", query_id, file_name, tag_name, i, current_physical_block, existing_block);
             
             bloques_deduplicados++;
 
             // Eliminar hard link actual
-            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, current_physical_block, ctx->logger);
+            remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, current_physical_block, ctx->logger, query_id);
             
             // Crear nuevo hard link al bloque existente
-            create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, existing_block, ctx->logger);
+            create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, existing_block, ctx->logger, query_id);
             
             // Actualizar metadata
             *physical_block_ptr = (uint32_t)existing_block;
             
             // Verificar si el bloque anterior puede liberarse
             char old_block_path[512];
-            snprintf(old_block_path, sizeof(old_block_path), "%s/physical_blocks/block%04u.dat",
-                     ctx->punto_montaje, current_physical_block);
+            snprintf(old_block_path, sizeof(old_block_path), "%s/physical_blocks/block%04u.dat", ctx->punto_montaje, current_physical_block);
             
             struct stat st;
             if (stat(old_block_path, &st) == 0 && st.st_nlink == 1) {
                 // Liberar bloque duplicado
-                if (liberar_bloque(ctx->bitmap, current_physical_block)) {
+                if (liberar_bloque(ctx->bitmap, current_physical_block, query_id)) {
                     log_info(ctx->logger, "Bloque físico %u liberado tras deduplicación", current_physical_block);
                 } else {
                     log_warning(ctx->logger, "Error al liberar bloque físico %u tras deduplicación", current_physical_block);
@@ -405,8 +389,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     hash_index_sync_to_disk(ctx->hash_index);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Commit de File:Tag %s:%s", 
-             current_query_id++, file_name, tag_name);
+    log_info(ctx->logger, "##%u - Commit de File:Tag %s:%s", query_id, file_name, tag_name);
     
     // Mostrar estadísticas de deduplicación
     log_info(ctx->logger, "Estadísticas: %d bloques deduplicados, %d bloques nuevos de %d totales", bloques_deduplicados, bloques_nuevos, num_blocks);
@@ -452,8 +435,7 @@ bool storage_flush_tag(t_storage_context* ctx, const char* file_name, const char
 }
 
 // WRITE: Escribir un bloque lógico
-bool storage_write_block(t_storage_context* ctx, const char* file_name, const char* tag_name,
-                        uint32_t logical_block_num, const void* data, uint32_t size) {
+bool storage_write_block(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t logical_block_num, const void* data, uint32_t size, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -500,7 +482,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     if (st.st_nlink > 1) {
         // Hay múltiples referencias, necesitamos un nuevo bloque físico (Copy-on-Write)
 
-        int32_t new_block = reservar_bloque_libre(ctx->bitmap);
+        int32_t new_block = reservar_bloque_libre(ctx->bitmap, query_id);
         if (new_block < 0) {
             log_error(ctx->logger, "Error: No hay bloques libres disponibles para Copy-on-Write");
             file_metadata_destroy(metadata);
@@ -520,7 +502,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
             log_error(ctx->logger, "Error al crear nuevo bloque físico para CoW: %s", strerror(errno));
             if (src) fclose(src);
             if (dst) fclose(dst);
-            liberar_bloque(ctx->bitmap, target_physical_block);
+            liberar_bloque(ctx->bitmap, target_physical_block, query_id);
             file_metadata_destroy(metadata);
             return false;
         }
@@ -536,12 +518,12 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
         fclose(dst);
 
         // Eliminar hard link anterior
-        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, current_physical_block, ctx->logger);
+        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, current_physical_block, ctx->logger, query_id);
         
         // Crear nuevo hard link
-        if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, target_physical_block, ctx->logger)) {
+        if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, logical_block_num, target_physical_block, ctx->logger, query_id)) {
             log_error(ctx->logger, "Error al crear hard link para nuevo bloque");
-            liberar_bloque(ctx->bitmap, target_physical_block);
+            liberar_bloque(ctx->bitmap, target_physical_block, query_id);
             file_metadata_destroy(metadata);
             return false;
         }
@@ -586,15 +568,14 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     fclose(f);
     
      // Log obligatorio
-    log_info(ctx->logger, "##%u - Bloque Lógico Escrito %s:%s - Número de Bloque: %u", 
-             current_query_id++, file_name, tag_name, logical_block_num);
+    log_info(ctx->logger, "##%u - Bloque Lógico Escrito %s:%s - Número de Bloque: %u", query_id, file_name, tag_name, logical_block_num);
 
     file_metadata_destroy(metadata);
     return true;
 }
 
 // READ: Leer un bloque lógico
-bool storage_read_block(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t logical_block_num, void* buffer) {
+bool storage_read_block(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t logical_block_num, void* buffer, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -638,15 +619,14 @@ bool storage_read_block(t_storage_context* ctx, const char* file_name, const cha
     fclose(f);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u", 
-             current_query_id++, file_name, tag_name, logical_block_num);
+    log_info(ctx->logger, "##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u", query_id, file_name, tag_name, logical_block_num);
     
     file_metadata_destroy(metadata);
     return true;
 }
 
 // DELETE: Eliminar un Tag
-bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const char* tag_name) {
+bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const char* tag_name, uint32_t query_id) {
     // Aplicar retardo de operación
     if (RETARDO_OPERACION > 0) {
         usleep(RETARDO_OPERACION * 1000);
@@ -680,7 +660,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
         uint32_t physical_block = *physical_block_ptr;
         
         // Eliminar hard link
-        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger);
+        remove_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger, query_id);
         
         // Verificar referencias restantes
         char block_path[512];
@@ -689,7 +669,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
         struct stat st;
         if (stat(block_path, &st) == 0 && st.st_nlink == 1) {
             // Solo queda el archivo físico original, liberar
-            if (liberar_bloque(ctx->bitmap, physical_block)) {
+            if (liberar_bloque(ctx->bitmap, physical_block, query_id)) {
                 log_info(ctx->logger, "Bloque físico %u liberado (sin referencias)", physical_block);
             } else {
                 log_warning(ctx->logger, "Error al liberar bloque físico %u", physical_block);
@@ -715,8 +695,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
     bitmap_sync_to_disk(ctx->bitmap);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Tag Eliminado %s:%s", 
-             current_query_id++, file_name, tag_name);
+    log_info(ctx->logger, "##%u - Tag Eliminado %s:%s", query_id, file_name, tag_name);
     
     
     return true;
@@ -741,8 +720,7 @@ static bool parse_file_tag(const char* file_tag, char** file_name, char** tag_na
 }
 
 // Escribir datos en un File:Tag (función de alto nivel)
-bool storage_write_file(t_storage_context* ctx, const char* file_tag, 
-                       uint32_t offset, const void* data, uint32_t size) {
+bool storage_write_file(t_storage_context* ctx, const char* file_tag, uint32_t offset, const void* data, uint32_t size) {
     if (!ctx || !file_tag || !data || size == 0) {
         return false;
     }
@@ -776,14 +754,14 @@ bool storage_write_file(t_storage_context* ctx, const char* file_tag,
         memset(block_data, 0, ctx->block_size);
         
         if (block_offset > 0 || write_size < ctx->block_size) {
-            storage_read_block(ctx, file_name, tag_name, block, block_data);
+            storage_read_block(ctx, file_name, tag_name, block, block_data, 0);
         }
         
         // Copiar los nuevos datos
         memcpy(block_data + block_offset, (char*)data + data_offset, write_size);
         
         // Escribir el bloque completo
-        success = storage_write_block(ctx, file_name, tag_name, block, block_data, ctx->block_size);
+        success = storage_write_block(ctx, file_name, tag_name, block, block_data, ctx->block_size, 0);
         data_offset += write_size;
     }
     
@@ -793,8 +771,7 @@ bool storage_write_file(t_storage_context* ctx, const char* file_tag,
 }
 
 // Leer datos de un File:Tag (función de alto nivel)
-void* storage_read_file(t_storage_context* ctx, const char* file_tag, 
-                       uint32_t offset, uint32_t size) {
+void* storage_read_file(t_storage_context* ctx, const char* file_tag, uint32_t offset, uint32_t size) {
     if (!ctx || !file_tag || size == 0) {
         return NULL;
     }
@@ -827,7 +804,7 @@ void* storage_read_file(t_storage_context* ctx, const char* file_tag,
     for (uint32_t block = start_block; block <= end_block && success; block++) {
         char block_data[ctx->block_size];
         
-        if (!storage_read_block(ctx, file_name, tag_name, block, block_data)) {
+        if (!storage_read_block(ctx, file_name, tag_name, block, block_data, 0)) {
             success = false;
             break;
         }
@@ -854,7 +831,7 @@ void* storage_read_file(t_storage_context* ctx, const char* file_tag,
 }
 
 // Eliminar un File:Tag completo (función de alto nivel)
-bool storage_delete_file(t_storage_context* ctx, const char* file_tag) {
+bool storage_delete_file(t_storage_context* ctx, const char* file_tag, uint32_t query_id) {
     if (!ctx || !file_tag) {
         return false;
     }
@@ -869,8 +846,8 @@ bool storage_delete_file(t_storage_context* ctx, const char* file_tag) {
     
     log_info(ctx->logger, "##DELETE '%s:%s'", file_name, tag_name);
     
-    bool success = storage_delete_tag(ctx, file_name, tag_name);
-    
+    bool success = storage_delete_tag(ctx, file_name, tag_name, 0);
+
     free(file_name);
     free(tag_name);
     

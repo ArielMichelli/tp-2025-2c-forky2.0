@@ -148,7 +148,7 @@ uint32_t bitmap_count_free_blocks(t_bitmap_manager* manager) {
 }
 
 //Busca en el bitmap un bit en 0, lo pone en 1 y devuelve el número de bloque.
-int reservar_bloque_libre(t_bitmap_manager* manager) {
+int reservar_bloque_libre(t_bitmap_manager* manager, uint32_t query_id) {
     if (!manager) {
         return -1;
     }
@@ -175,13 +175,12 @@ int reservar_bloque_libre(t_bitmap_manager* manager) {
     }
 
     // Log obligatorio
-    extern uint32_t current_query_id; // definido en storage_operations.c
-    log_info(manager->logger, "##%u - Bloque Físico Reservado - Número de Bloque: %d", current_query_id++, bloque_libre);
+    log_info(manager->logger, "##%u - Bloque Físico Reservado - Número de Bloque: %d", query_id, bloque_libre);
     return bloque_libre;
 }
 
 //Pone el bit en 0 para liberar el bloque.
-bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero) {
+bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero, uint32_t query_id) {
     if (!manager) {
         return false;
     }
@@ -211,7 +210,6 @@ bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero) {
     }
     
     // Log obligatorio
-    extern uint32_t current_query_id;
-    log_info(manager->logger, "##%u - Bloque Físico Liberado - Número de Bloque: %u", current_query_id++, numero);
+    log_info(manager->logger, "##%u - Bloque Físico Liberado - Número de Bloque: %u", query_id, numero);
     return true;
 }

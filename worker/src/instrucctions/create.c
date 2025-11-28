@@ -1,4 +1,7 @@
 #include "instructions.h"
+#include <utils/protocol.h>  
+
+extern uint32_t current_query_id;
 
 int execute_create(const char *instruccion, t_log *logger, int storage_fd)
 {
@@ -30,7 +33,7 @@ int execute_create(const char *instruccion, t_log *logger, int storage_fd)
     const char *tag = colon + 1;
 
     // Ejecución de CREATE
-    if (protocol_send_worker_create(storage_fd, file, tag, 0) < 0)
+    if (protocol_send_worker_create(storage_fd, file, tag, 0, current_query_id) < 0)
     {
         log_error(logger, "[CREATE] Error al enviar — File=%s Tag=%s", file, tag);
         return -1;

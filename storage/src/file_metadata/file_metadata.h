@@ -89,7 +89,7 @@ void file_metadata_destroy(t_file_tag_metadata* metadata);
  */
 bool create_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               uint32_t physical_block_num, t_log* logger);
+                               uint32_t physical_block_num, t_log* logger, uint32_t query_id);
 
 /**
  * Elimina un hard link de un bloque lógico.
@@ -104,7 +104,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
  */
 bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
                                const char* tag_name, uint32_t logical_block_num,
-                               uint32_t physical_block_num, t_log* logger);
+                               uint32_t physical_block_num, t_log* logger, uint32_t query_id);
 
 /**
  * Verifica si un File existe.

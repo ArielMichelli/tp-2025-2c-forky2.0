@@ -47,8 +47,14 @@ static void *worker_thread(void *arg)
         if (op == OP_STORAGE_READ)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_READ");
-            // === NUEVO PROTOCOLO PAGINACIÓN: [u8 OP_STORAGE_READ][u32 file_len][file][u32 tag_len][tag][u32 block_num]
-            uint32_t file_len_net, tag_len_net, block_num_net;
+            // === PROTOCOLO: [u8 OP_STORAGE_READ][u32 query_id][u32 file_len][file][u32 tag_len][tag][u32 block_num]
+            uint32_t query_id_net, file_len_net, tag_len_net, block_num_net;
+            
+            // Leer query_id
+            if (recv(fd, &query_id_net, 4, 0) <= 0) {
+                break;
+            }
+            uint32_t query_id = ntohl(query_id_net);
             
             // Leer file
             if (recv(fd, &file_len_net, 4, 0) <= 0) {
@@ -106,30 +112,17 @@ static void *worker_thread(void *arg)
             char block_buffer[storage_ctx->block_size];
             memset(block_buffer, 0, storage_ctx->block_size);
             
-            if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer)) {
-                // Determinar el mensaje de error apropiado
-                char error_msg[256];
-                snprintf(error_msg, sizeof(error_msg), "LECTURA_FUERA_DEL_LIMITE: Bloque %u de %s:%s no existe", block_num, file, tag);
-                
-                log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR con mensaje", file, tag, block_num);
-                
-                // Enviar ST_ERROR + longitud del mensaje + mensaje
-                uint8_t st_error = ST_ERROR;
-                ssize_t sent = send(fd, &st_error, 1, 0);
+             if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer, query_id)) {
+                log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR", file, tag, block_num);
+                ssize_t sent = send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
                 if (sent <= 0) {
                     log_error(STORAGE_LOG, "Error enviando ST_ERROR al Worker (errno=%d: %s)", errno, strerror(errno));
-                } else {
-                    // Enviar longitud del mensaje y el mensaje
-                    uint32_t msg_len = strlen(error_msg);
-                    uint32_t msg_len_net = htonl(msg_len);
-                    send_all(fd, &msg_len_net, 4);
-                    send_all(fd, error_msg, msg_len);
                 }
                 free(file);
                 free(tag);
                 continue;
             }
-
+            
             // Enviar respuesta: ST_OK + block_size + datos del bloque completo
             send(fd, (uint8_t[]){ST_OK}, 1, 0);
             uint32_t block_size_net = htonl(storage_ctx->block_size);
@@ -143,8 +136,14 @@ static void *worker_thread(void *arg)
         else if (op == OP_STORAGE_WRITE)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_WRITE");
-            // === NUEVO PROTOCOLO PAGINACIÓN: [u8 OP_STORAGE_WRITE][u32 file_len][file][u32 tag_len][tag][u32 block_num][block_data]
-            uint32_t file_len_net, tag_len_net, block_num_net;
+            // === PROTOCOLO: [u8 OP_STORAGE_WRITE][u32 query_id][u32 file_len][file][u32 tag_len][tag][u32 block_num][block_data]
+            uint32_t query_id_net, file_len_net, tag_len_net, block_num_net;
+            
+            // Leer query_id
+            if (recv(fd, &query_id_net, 4, 0) <= 0) {
+                break;
+            }
+            uint32_t query_id = ntohl(query_id_net);
             
             // Leer file
             if (recv(fd, &file_len_net, 4, 0) <= 0) {
@@ -213,7 +212,7 @@ static void *worker_thread(void *arg)
             log_info(STORAGE_LOG, "Worker escribe página/bloque %u del archivo %s:%s", block_num, file, tag);
 
             // Escribir el bloque usando storage_write_block
-            if (!storage_write_block(storage_ctx, file, tag, block_num, block_buffer, storage_ctx->block_size)) {
+            if (!storage_write_block(storage_ctx, file, tag, block_num, block_buffer, storage_ctx->block_size, query_id)) {
                 log_warning(STORAGE_LOG, "[WORKER → STORAGE] storage_write_block rechazó escritura para %s:%s bloque %u", file, tag, block_num);
                 send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
             } else {
@@ -228,7 +227,12 @@ static void *worker_thread(void *arg)
         else if (op == OP_STORAGE_CREATE)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_CREATE");
-            uint32_t f_len_net, t_len_net, size_net;
+            uint32_t query_id_net, f_len_net, t_len_net, size_net;
+            
+            // Leer query_id
+            if (recv_all(fd, &query_id_net, 4) <= 0)
+                break;
+            uint32_t query_id = ntohl(query_id_net);
             if (recv_all(fd, &f_len_net, 4) <= 0)
                 break;
             uint32_t f_len = ntohl(f_len_net);
@@ -270,7 +274,7 @@ static void *worker_thread(void *arg)
             
             log_info(STORAGE_LOG, "##CREATE '%s' tag='%s' size=%u -> creando archivo real...", file, tag, size);
             
-            bool create_success = storage_create_file(storage_ctx, file, tag);
+            bool create_success = storage_create_file(storage_ctx, file, tag, query_id);
             uint8_t response = create_success ? ST_OK : ST_ERROR;
             
             if (!create_success) {
@@ -295,7 +299,11 @@ static void *worker_thread(void *arg)
         else if (op == OP_STORAGE_TRUNCATE)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_TRUNCATE");
-            uint32_t f_len_net, t_len_net, new_size_net;
+            uint32_t query_id_net, f_len_net, t_len_net, new_size_net;
+
+            if (recv_all(fd, &query_id_net, 4) <= 0)
+                break;
+            uint32_t query_id = ntohl(query_id_net);
 
             /* ----- file ----- */
             if (recv_all(fd, &f_len_net, 4) <= 0)
@@ -343,7 +351,7 @@ static void *worker_thread(void *arg)
 
             log_info(STORAGE_LOG, "##TRUNCATE '%s' tag='%s' -> new size: %u", file, tag, new_size);
 
-            if (!storage_truncate_file(storage_ctx, file, tag, new_size)) {
+            if (!storage_truncate_file(storage_ctx, file, tag, new_size, query_id)) {
                 log_error(STORAGE_LOG, "Error en storage_truncate_file para %s:%s", file, tag);
             }
 
@@ -359,11 +367,23 @@ static void *worker_thread(void *arg)
         }
 
         // ========== OP_STORAGE_TAG ==========
-            if (op == OP_STORAGE_TAG)
+            else if (op == OP_STORAGE_TAG)
             {
                 log_info(STORAGE_LOG, "Recibido OP_STORAGE_TAG");
 
+                // Leer query_id primero
+                uint32_t query_id_net;
+                uint32_t query_id;
+                if (recv_all(fd, &query_id_net, 4) <= 0) {
+                    log_error(STORAGE_LOG, "Error recibiendo query_id del TAG");
+                    send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                    break;
+                }
+
+                query_id = ntohl(query_id_net);
+
                 char *file_orig, *tag_orig, *file_dst, *tag_dst;
+
                 if (protocol_recv_worker_tag(fd, &file_orig, &tag_orig, &file_dst, &tag_dst) < 0) {
                     log_error(STORAGE_LOG, "Error recibiendo datos del TAG");
                     send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
@@ -372,7 +392,7 @@ static void *worker_thread(void *arg)
 
                 log_info(STORAGE_LOG, "TAG %s:%s -> %s:%s", file_orig, tag_orig, file_dst, tag_dst);
 
-                if (!storage_tag_file(storage_ctx, file_orig, tag_orig, file_dst, tag_dst)) {
+                if (!storage_tag_file(storage_ctx, file_orig, tag_orig, file_dst, tag_dst, query_id)) {
                     log_error(STORAGE_LOG, "Error en storage_tag_file");
                     send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
                     goto cleanup_tag;
@@ -400,6 +420,12 @@ static void *worker_thread(void *arg)
                     (op == OP_STORAGE_FLUSH)  ? "FLUSH"  : "COMMIT";
 
                 log_info(STORAGE_LOG, "Recibido %s (mock)", op_name);
+
+                // Leer query_id
+                uint32_t query_id_net;
+                if (recv(fd, &query_id_net, 4, 0) <= 0)
+                    break;
+                uint32_t query_id = ntohl(query_id_net);
 
                 // Leer file
                 uint32_t file_len_net;
@@ -445,15 +471,27 @@ static void *worker_thread(void *arg)
                 if (op == OP_STORAGE_DELETE) {
                     // DELETE solo recibe file (que en realidad es file:tag completo)
                     log_info(STORAGE_LOG, "##DELETE '%s'", file);
-                    if (!storage_delete_file(storage_ctx, file)) {
-                        log_error(STORAGE_LOG, "Error en storage_delete_file para %s", file);
+                    
+                    // Parsear file:tag para extraer file_name y tag_name
+                    char *colon = strchr(file, ':');
+                    if (colon) {
+                        *colon = '\0';  // Separar file y tag
+                        char *file_name = file;
+                        char *tag_name = colon + 1;
+                        
+                        if (!storage_delete_tag(storage_ctx, file_name, tag_name, query_id)) {
+                            log_error(STORAGE_LOG, "Error en storage_delete_tag para %s:%s", file_name, tag_name);
+                        }
+                        *colon = ':';  // Restaurar el string original
+                    } else {
+                        log_error(STORAGE_LOG, "Formato inválido en DELETE: %s. Esperado FILE:TAG", file);
                     }
                     send(fd, (uint8_t[]){ST_OK}, 1, 0);
                 } else if (op == OP_STORAGE_COMMIT) {
                     // COMMIT requiere file:tag
                     if (tag) {
                         log_info(STORAGE_LOG, "##COMMIT '%s:%s'", file, tag);
-                        if (storage_commit_tag(storage_ctx, file, tag)) {
+                        if (storage_commit_tag(storage_ctx, file, tag, query_id)) {
                             send(fd, (uint8_t[]){ST_OK}, 1, 0);
                         } else {
                             send(fd, (uint8_t[]){ST_ERROR}, 1, 0);

@@ -74,7 +74,7 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             }
             break;
         case INST_TRUNCATE:
-            if (execute_truncate(instrucciones[i], logger, storage_fd) < 0) {
+            if (execute_truncate(instrucciones[i], logger, storage_fd, query_id) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: TRUNCATE falló - Terminando query\x1b[0m", query_id);
                 char error_msg[512];
                 snprintf(error_msg, sizeof(error_msg), 
@@ -149,7 +149,7 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             }
             break;
         case INST_COMMIT:
-            if (execute_commit(instrucciones[i], logger, storage_fd) < 0) {
+            if (execute_commit(instrucciones[i], logger, storage_fd, query_id) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: COMMIT falló - Terminando query\x1b[0m", query_id);
                 char error_msg[512];
                 snprintf(error_msg, sizeof(error_msg), 
