@@ -13,8 +13,11 @@
 // =========================================================
 
 // Declaraciones de funciones auxiliares
-static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger);
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size);
 static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger);
+
+// Variable thread-local para almacenar el último mensaje de error de Storage
+static __thread char last_storage_error[512] = {0};
 
 int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd, uint32_t query_id)
 {
@@ -82,10 +85,13 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
         if (resultado_lectura != 0) {
             log_info(logger, "[READ] [WORKER → STORAGE] Página %u no disponible en memoria — Solicitando a Storage", numero_pagina);
 
-            if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger) != 0) {
+            // Limpiar mensaje de error anterior
+            last_storage_error[0] = '\0';
+            
+            if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger, last_storage_error, sizeof(last_storage_error)) != 0) {
                 log_error(logger, "[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage", numero_pagina);
                 free(buffer);
-                return -1;
+                return -1;  // El mensaje de error está en last_storage_error
             }
 
             resultado_lectura = memoria_leer_pagina(
@@ -127,11 +133,21 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
     return 0;
 }
 
+// Función para obtener el último error de Storage
+const char* get_last_storage_error(void) {
+    return last_storage_error[0] != '\0' ? last_storage_error : NULL;
+}
+
 // =========================================================
 // 📦 Solicitar página a STORAGE
 // =========================================================
-static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger)
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size)
 {
+    // Limpiar mensaje de error
+    if (error_msg_out && error_msg_size > 0) {
+        error_msg_out[0] = '\0';
+    }
+    
     log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u de %s", numero_pagina, file_tag);
 
     // Separar file:tag
@@ -188,9 +204,28 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
     }
 
     if (response != ST_OK) {
-        log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer %s:%s bloque %u", 
-                 file, tag, numero_pagina);
-        return -1;  // Error propagado con contexto
+        // Recibir mensaje de error de Storage (nuevo protocolo)
+        uint32_t msg_len_net;
+        if (recv(storage_fd, &msg_len_net, 4, MSG_WAITALL) == 4) {
+            uint32_t msg_len = ntohl(msg_len_net);
+            if (msg_len > 0 && msg_len < 512) {
+                char storage_error[512];
+                if (recv(storage_fd, storage_error, msg_len, MSG_WAITALL) == (ssize_t)msg_len) {
+                    storage_error[msg_len] = '\0';
+                    log_error(logger, "[READ] [STORAGE → WORKER] Error de Storage: %s", storage_error);
+                    
+                    // Copiar mensaje de error al parámetro de salida
+                    if (error_msg_out && error_msg_size > 0) {
+                        strncpy(error_msg_out, storage_error, error_msg_size - 1);
+                        error_msg_out[error_msg_size - 1] = '\0';
+                    }
+                }
+            }
+        } else {
+            log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer %s:%s bloque %u", 
+                     file, tag, numero_pagina);
+        }
+        return -1;
     }
 
     uint32_t data_size_net;

@@ -109,11 +109,17 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
             if (execute_read(instrucciones[i], logger, storage_fd, master_fd, query_id) < 0) {
                 log_error(logger, "\x1b[1;31m[ERROR] Query %u: READ falló - Terminando query\x1b[0m", query_id);
                 
-                // Construir mensaje de error con detalles de la instrucción
+                // Obtener mensaje de error de Storage si está disponible
+                const char* storage_err = get_last_storage_error();
                 char error_msg[512];
-                snprintf(error_msg, sizeof(error_msg), 
-                        "ERROR: READ falló en Storage - Instrucción: %s", 
-                        instrucciones[i]);
+                
+                if (storage_err && strlen(storage_err) > 0) {
+                    // Usar el mensaje de error específico de Storage
+                    snprintf(error_msg, sizeof(error_msg), "%s - Instrucción: %s", storage_err, instrucciones[i]);
+                } else {
+                    // Fallback al mensaje genérico
+                    snprintf(error_msg, sizeof(error_msg), "ERROR: READ falló en Storage - Instrucción: %s", instrucciones[i]);
+                }
                 
                 // Notificar al Master que la query finalizó con ERROR usando OP_WORKER_QUERY_ERROR
                 if (protocol_send_worker_query_error(master_fd, query_id, error_msg) < 0) {

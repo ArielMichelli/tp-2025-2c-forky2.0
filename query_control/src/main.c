@@ -105,8 +105,12 @@ int main(int argc, char *argv[])
     char *motivo_final = NULL;
     listen_to_master(logger, master_conn, &motivo_final);
     
-    // Si el motivo empieza con "ERROR", mostrarlo en ROJO para visibilidad
-    if (motivo_final && strstr(motivo_final, "ERROR") == motivo_final) {
+    // Si el motivo contiene errores de Storage o empieza con "ERROR", mostrarlo en ROJO para visibilidad
+    if (motivo_final && (strstr(motivo_final, "ERROR") != NULL || 
+                         strstr(motivo_final, "LECTURA_FUERA_DEL_LIMITE") != NULL ||
+                         strstr(motivo_final, "ESCRITURA_ARCHIVO_COMMITED") != NULL ||
+                         strstr(motivo_final, "FILE_EXISTENTE") != NULL ||
+                         strstr(motivo_final, "TAG_EXISTENTE") != NULL)) {
         log_info(logger, "\x1b[1;31m## Query Finalizada - %s\x1b[0m", motivo_final);
     } else {
         log_info(logger, "## Query Finalizada - %s",
