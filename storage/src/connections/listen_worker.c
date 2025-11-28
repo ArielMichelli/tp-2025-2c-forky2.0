@@ -272,7 +272,7 @@ static void *worker_thread(void *arg)
             }
             uint32_t size = ntohl(size_net);
             
-            log_info(STORAGE_LOG, "##CREATE '%s' tag='%s' size=%u -> creando archivo real...", file, tag, size);
+            log_info(STORAGE_LOG, "##%u - File Creado %s:%s", query_id, file, tag);
             
             bool create_success = storage_create_file(storage_ctx, file, tag, query_id);
             uint8_t response = create_success ? ST_OK : ST_ERROR;
@@ -349,7 +349,7 @@ static void *worker_thread(void *arg)
             }
             uint32_t new_size = ntohl(new_size_net);
 
-            log_info(STORAGE_LOG, "##TRUNCATE '%s' tag='%s' -> new size: %u", file, tag, new_size);
+            log_info(STORAGE_LOG, "##%u - File Truncado %s:%s - Tamaño: %u", query_id, file, tag, new_size);
 
             if (!storage_truncate_file(storage_ctx, file, tag, new_size, query_id)) {
                 log_error(STORAGE_LOG, "Error en storage_truncate_file para %s:%s", file, tag);
@@ -390,7 +390,7 @@ static void *worker_thread(void *arg)
                     break;
                 }
 
-                log_info(STORAGE_LOG, "TAG %s:%s -> %s:%s", file_orig, tag_orig, file_dst, tag_dst);
+                log_info(STORAGE_LOG, "##%u - TAG %s:%s -> %s:%s", query_id, file_orig, tag_orig, file_dst, tag_dst);
 
                 if (!storage_tag_file(storage_ctx, file_orig, tag_orig, file_dst, tag_dst, query_id)) {
                     log_error(STORAGE_LOG, "Error en storage_tag_file");
@@ -470,7 +470,8 @@ static void *worker_thread(void *arg)
                 // Ejecutar operación real según el tipo
                 if (op == OP_STORAGE_DELETE) {
                     // DELETE solo recibe file (que en realidad es file:tag completo)
-                    log_info(STORAGE_LOG, "##DELETE '%s'", file);
+                    // file contiene 'file:tag'
+                    log_info(STORAGE_LOG, "##%u - Tag Eliminado %s", query_id, file);
                     
                     // Parsear file:tag para extraer file_name y tag_name
                     char *colon = strchr(file, ':');
@@ -490,7 +491,7 @@ static void *worker_thread(void *arg)
                 } else if (op == OP_STORAGE_COMMIT) {
                     // COMMIT requiere file:tag
                     if (tag) {
-                        log_info(STORAGE_LOG, "##COMMIT '%s:%s'", file, tag);
+                        log_info(STORAGE_LOG, "##%u - Commit de File:Tag %s:%s", query_id, file, tag);
                         if (storage_commit_tag(storage_ctx, file, tag, query_id)) {
                             send(fd, (uint8_t[]){ST_OK}, 1, 0);
                         } else {
@@ -503,7 +504,7 @@ static void *worker_thread(void *arg)
                     }
                 } else if (op == OP_STORAGE_FLUSH) {
                     // FLUSH puede ser global o específico
-                    log_info(STORAGE_LOG, "##FLUSH '%s%s%s'", file, tag ? ":" : "", tag ? tag : "");
+                    log_info(STORAGE_LOG, "##%u - FLUSH '%s%s%s'", query_id, file, tag ? ":" : "", tag ? tag : "");
                     if (storage_flush_tag(storage_ctx, file, tag)) {
                         send(fd, (uint8_t[]){ST_OK}, 1, 0);
                     } else {
