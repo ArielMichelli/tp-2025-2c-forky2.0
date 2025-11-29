@@ -100,6 +100,14 @@ int main(int argc, char *argv[])
         abort();
     }
 
+    // Mostrar configuración de memoria y algoritmo de reemplazo
+    log_info(logger, "\x1b[32m[✓] Worker iniciado correctamente.\x1b[0m");
+    log_info(logger, "\x1b[32m    → Worker ID: %s\x1b[0m", id_worker);
+    log_info(logger, "\x1b[32m    → Memoria: %u bytes (%u marcos de %u bytes)\x1b[0m", 
+             config->tam_memoria, cantidad_marcos, block_size);
+    log_info(logger, "\x1b[32m    → Algoritmo de Reemplazo: %s\x1b[0m", config->algoritmo_reemplazo);
+    log_info(logger, "\x1b[32m    → Retardo de Memoria: %u ms\x1b[0m", config->retardo_memoria);
+
     // === Loop principal ===
     while (is_master_server_active(logger, master_conn))
     {

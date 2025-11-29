@@ -13,7 +13,7 @@ NC='\033[0m' # No Color
 
 # Parámetros por defecto para Worker
 CONFIG_FILE="Worker1.config"
-WORKER_ID="001 (ID por defecto)"
+WORKER_ID="1"
 
 # Directorio del módulo Worker
 WORKER_DIR="/home/utnso/tp-2025-2c-Forky-2.0/worker"
@@ -26,9 +26,9 @@ elif [ $# -eq 1 ]; then
     WORKER_ID=$1
 elif [ $# -gt 2 ]; then
     echo -e "${RED}Uso: $0 [WORKER_ID] [archivo_config]${NC}"
-    echo -e "O simplemente: $0 (usa worker.config y 001 (ID por defecto) por defecto)"
-    echo -e "Ejemplo: $0 W002"
-    echo -e "Ejemplo: $0 W003 worker_custom.config"
+    echo -e "O simplemente: $0 (usa Worker1.config y Worker ID=1 por defecto)"
+    echo -e "Ejemplo: $0 2"
+    echo -e "Ejemplo: $0 3 worker_custom.config"
     exit 1
 fi
 
