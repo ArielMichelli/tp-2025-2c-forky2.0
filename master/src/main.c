@@ -39,6 +39,16 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
+    // Validar TIEMPO_AGING para PRIORIDADES
+    if (strcmp(config->algoritmo_planning, "PRIORIDADES") == 0 && config->tiempo_aging <= 0)
+    {
+        log_error(logger, "[x] ERROR: ALGORITMO_PLANIFICACION=PRIORIDADES requiere TIEMPO_AGING > 0");
+        log_error(logger, "[x] TIEMPO_AGING actual: %d ms", config->tiempo_aging);
+        log_error(logger, "[x] Por favor, configure TIEMPO_AGING con un valor mayor a 0 en el archivo de configuración.");
+        error_show("[[Abortar!]] TIEMPO_AGING debe ser > 0 cuando se usa PRIORIDADES.");
+        return EXIT_FAILURE;
+    }
+
     // Crear servidor de query controls
     int server_socket = create_server(logger, config);
     if (server_socket < 0)
