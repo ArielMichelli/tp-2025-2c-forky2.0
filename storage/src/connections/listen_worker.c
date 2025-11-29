@@ -112,7 +112,7 @@ static void *worker_thread(void *arg)
             char block_buffer[storage_ctx->block_size];
             memset(block_buffer, 0, storage_ctx->block_size);
             
-             if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer, query_id)) {
+            if (!storage_read_block(storage_ctx, file, tag, block_num, block_buffer, query_id)) {
                 log_warning(STORAGE_LOG, "storage_read_block falló para %s:%s bloque %u - enviando ST_ERROR", file, tag, block_num);
                 ssize_t sent = send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
                 if (sent <= 0) {
