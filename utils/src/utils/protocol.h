@@ -105,12 +105,12 @@ int protocol_send_worker_register_master(int fd, uint32_t worker_id);
 
 int protocol_send_master_path(int fd, uint32_t query_id, const char *path, uint32_t pc);
 int protocol_recv_master_path(int fd, uint32_t* out_query_id, char **out_path, uint32_t *out_pc);
-
-int protocol_send_master_evict(int fd, uint32_t query_id);
-int protocol_recv_master_evict(int fd, uint32_t *out_query_id);
-int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc);
-int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc);
-int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms);
+//AGREGUE LAS ULT VARIABLES
+int protocol_send_master_evict(int fd, uint32_t query_id, uint32_t version);
+int protocol_recv_master_evict(int fd, uint32_t *out_query_id, uint32_t *out_version);
+int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc, uint32_t version);
+int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc, uint32_t *out_version);
+int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms, uint32_t *out_version );
 
 int protocol_send_worker_read_result(int fd, uint32_t query_id, const char *file_tag, const void *data, uint32_t size);
 int protocol_recv_worker_read_result(int fd, uint32_t *out_query_id, char **out_file_tag, char **out_data, uint32_t *out_size);

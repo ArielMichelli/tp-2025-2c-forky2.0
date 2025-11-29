@@ -250,10 +250,12 @@ static int chequear_desalojo_master(int fd, uint32_t query_id, uint32_t pc, t_lo
     }
 
     uint32_t recv_qid = 0;
-    int res = protocol_recv_master_evict(fd, &recv_qid);
+    uint32_t recv_version = 0;
+
+    int res = protocol_recv_master_evict(fd, &recv_qid, &recv_version);
     if (res == 0 && recv_qid == query_id)
     {
-        if (protocol_send_worker_evict_ack(fd, query_id, pc) == 0)
+        if (protocol_send_worker_evict_ack(fd, query_id, pc, recv_version) == 0)
         {
             log_debug(logger, "[EVICT] [WORKER] ACK enviado correctamente — query_id=%u pc=%u", query_id, pc);
         }

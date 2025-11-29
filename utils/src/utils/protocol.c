@@ -699,22 +699,26 @@ int protocol_recv_query_complete(int fd, uint32_t* out_query_id, char** out_resu
 
 
 // Master -> Worker: solicita desalojo de query_id
-int protocol_send_master_evict(int fd, uint32_t query_id) {
+int protocol_send_master_evict(int fd, uint32_t query_id, uint32_t version) {
     uint8_t op = OP_MASTER_EVICT;
     uint32_t qid_net = htonl(query_id);
+    uint32_t ver_net = htonl(version);
 
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &ver_net, 4, MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
 }
 
 // Worker recibe solicitud de desalojo
-int protocol_recv_master_evict(int fd, uint32_t *out_query_id) {
+int protocol_recv_master_evict(int fd, uint32_t *out_query_id, uint32_t *out_version) {
     if (!out_query_id) return -1;
 
     uint8_t op = 0;
     uint32_t qid_net = 0;
+    uint32_t ver_net = 0;
+
 
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_MASTER_EVICT) return -1;
@@ -722,29 +726,35 @@ int protocol_recv_master_evict(int fd, uint32_t *out_query_id) {
     if (recv(fd, &qid_net, 4, 0) <= 0) return -1;
     *out_query_id = ntohl(qid_net);
 
+    if (recv(fd, &ver_net, 4, 0) <= 0) return -1;
+    *out_version = ntohl(ver_net);
+
     return 0;
 }
 
 // Worker -> Master: confirma desalojo con PC actual
-int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc) {
+int protocol_send_worker_evict_ack(int fd, uint32_t query_id, uint32_t pc, uint32_t version) {
     uint8_t op = OP_WORKER_EVICT_ACK;
     uint32_t qid_net = htonl(query_id);
     uint32_t pc_net = htonl(pc);
+    uint32_t ver_net = htonl(version);
 
     if (send(fd, &op, 1, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &qid_net, 4, MSG_NOSIGNAL) <= 0) return -1;
     if (send(fd, &pc_net, 4, MSG_NOSIGNAL) <= 0) return -1;
+    if (send(fd, &ver_net, 4, MSG_NOSIGNAL) <= 0) return -1;
 
     return 0;
 }
 
 // Master recibe confirmación de desalojo
-int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc) {
+int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out_pc, uint32_t *out_version) {
     if (!out_query_id || !out_pc) return -1;
 
     uint8_t op = 0;
     uint32_t qid_net = 0;
     uint32_t pc_net = 0;
+    uint32_t ver_net = 0;
 
     if (recv(fd, &op, 1, 0) <= 0) return -1;
     if (op != OP_WORKER_EVICT_ACK) return -1;
@@ -755,11 +765,14 @@ int protocol_recv_worker_evict_ack(int fd, uint32_t *out_query_id, uint32_t *out
     if (recv(fd, &pc_net, 4, 0) <= 0) return -1;
     *out_pc = ntohl(pc_net);
 
+    if (recv(fd, &ver_net, 4, 0) <= 0) return -1;
+    if (out_version) *out_version = ntohl(ver_net);
+
     return 0;
 }
 
 // Master recibe confirmación de desalojo con timeout
-int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms) {
+int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint32_t *out_pc, int timeout_ms, uint32_t *out_version) {
     if (!out_query_id || !out_pc) return -1;
 
     // Configurar timeout en el socket
@@ -772,7 +785,7 @@ int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint3
     }
     
     // Intentar recibir con timeout
-    int result = protocol_recv_worker_evict_ack(fd, out_query_id, out_pc);
+    int result = protocol_recv_worker_evict_ack(fd, out_query_id, out_pc, &out_version);
     
     // Restaurar modo blocking (timeout 0)
     tv.tv_sec = 0;

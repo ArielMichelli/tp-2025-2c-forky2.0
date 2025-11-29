@@ -461,6 +461,7 @@ void *handle_client_thread(void *arg)
                     op_peek != OP_WORKER_READ_RESULT && 
                     op_peek != OP_WORKER_QUERY_FINISHED &&
                     op_peek != OP_WORKER_QUERY_ERROR &&
+                    op_peek != OP_WORKER_EVICT_ACK &&
                     op_peek != 0x00)  // 0x00 ya se maneja arriba
                 {
                     // Opcode no reconocido - posible error
@@ -900,6 +901,73 @@ void *handle_client_thread(void *arg)
                     log_error(logger, "[MASTER] ERROR: Fallo al recibir OP_WORKER_QUERY_ERROR del Worker %u", client->worker_id);
                 }
             }
+            //AGREGUE
+else if (peek_res > 0 && op_peek == OP_WORKER_EVICT_ACK)
+{
+    uint32_t ack_query_id = 0;
+    uint32_t ack_version  = 0;
+    uint32_t ack_pc       = 0;
+
+    if (protocol_recv_worker_evict_ack(client->socket_conn,
+                                       &ack_query_id,
+                                       &ack_pc,
+                                       &ack_version) == 0)
+    {
+        // Buscar sesión
+        t_query_session *sess = NULL;
+        if (args->queries_by_id && args->query_sessions_rwlock) {
+            pthread_rwlock_rdlock(args->query_sessions_rwlock);
+            char key[16];
+            snprintf(key, sizeof(key), "%u", ack_query_id);
+            sess = (t_query_session *)dictionary_get(args->queries_by_id, key);
+            pthread_rwlock_unlock(args->query_sessions_rwlock);
+        }
+
+        // Validar versión y estado antes de aplicar
+        if (sess && ack_version == sess->version &&
+            !sess->is_active && sess->worker_socket == -1)
+        {
+            pthread_rwlock_wrlock(args->query_sessions_rwlock);
+            sess->pc = ack_pc;
+            atomic_store(&sess->ready_since, time(NULL));
+            pthread_rwlock_unlock(args->query_sessions_rwlock);
+
+            log_info(logger,
+                     "[✓] Recibido EVICT_ACK válido para Query %u versión %u (pc=%u)",
+                     ack_query_id, ack_version, ack_pc);
+
+            // Limpiar estado del worker
+            if (args->workers_by_socket && args->workers_list_rwlock) {
+                pthread_rwlock_wrlock(args->workers_list_rwlock);
+                char wkey[16];
+                snprintf(wkey, sizeof(wkey), "%d", client->socket_conn);
+                t_worker_info *winfo = (t_worker_info *)dictionary_get(args->workers_by_socket, wkey);
+                if (winfo) {
+                    winfo->awaiting_evict_response = false;
+                    winfo->evict_request_time = 0;
+                    winfo->is_busy = false;
+                    log_info(logger, "[EVICT_ACK] Worker %u liberado tras ACK", winfo->worker_id);
+                }
+                pthread_rwlock_unlock(args->workers_list_rwlock);
+            }
+
+            // Señalizar scheduler
+            if (args->scheduler_mutex && args->scheduler_cond) {
+                pthread_mutex_lock(args->scheduler_mutex);
+                pthread_cond_signal(args->scheduler_cond);
+                pthread_mutex_unlock(args->scheduler_mutex);
+            }
+        }
+        else {
+            log_warning(logger,
+                        "[✗] EVICT_ACK ignorado: versión desactualizada o sesión no válida (Query %u, versión %u)",
+                        ack_query_id, ack_version);
+        }
+    }
+}
+
+
+            //AGREGUE
         }
 
         // usleep(200000); // 200ms para no saturar CPU
@@ -979,10 +1047,10 @@ void *handle_client_thread(void *arg)
                     pthread_rwlock_unlock(args->workers_list_rwlock);
                 }
             }
-            if (protocol_send_master_evict(disconnected_session->worker_socket,disconnected_session->query_id) == 0)
+            if (protocol_send_master_evict(disconnected_session->worker_socket,disconnected_session->query_id, disconnected_session->version) == 0)
                 {
-                    uint32_t evicted_id = 0, evicted_pc = 0;
-                    if (protocol_recv_worker_evict_ack(disconnected_session->worker_socket, &evicted_id, &evicted_pc) == 0)
+                    uint32_t evicted_id = 0, evicted_pc = 0, evicted_version=0;
+                    if (protocol_recv_worker_evict_ack(disconnected_session->worker_socket, &evicted_id, &evicted_pc, &evicted_version) == 0)
                     {
                         // Log obligatorio: desalojo por desconexión
                         t_metadata *md = metadata_create(LOG_CORE);
@@ -1238,6 +1306,58 @@ void *scheduler_priority_thread(void *arg)
             pthread_rwlock_unlock(workers_list_rwlock);
             pthread_rwlock_unlock(query_sessions_rwlock);
             
+            //AGREGUE
+if (worker_to_evict_from)
+{
+    pthread_rwlock_wrlock(query_sessions_rwlock);
+    active_query_to_evict->version++;             
+    active_query_to_evict->is_active = false;
+    active_query_to_evict->estado = READY;
+    active_query_to_evict->worker_socket = -1;
+    atomic_store(&active_query_to_evict->ready_since, time(NULL));
+    pthread_rwlock_unlock(query_sessions_rwlock);
+
+    pthread_rwlock_wrlock(workers_list_rwlock);
+    worker_to_evict_from->awaiting_evict_response = true;
+    worker_to_evict_from->evict_request_time = time(NULL);
+    pthread_rwlock_unlock(workers_list_rwlock);
+
+    if (protocol_send_master_evict(worker_to_evict_from->socket_conn,
+                                   evict_query_id,
+                                   active_query_to_evict->version) == 0)
+    {
+        log_info(logger, "[EVICT] Solicitud enviada a Worker %u para Query %u versión %u",
+                 worker_to_evict_from->worker_id,
+                 evict_query_id,
+                 active_query_to_evict->version);
+
+        if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
+            pthread_mutex_lock(scheduler_args->scheduler_mutex);
+            pthread_cond_signal(scheduler_args->scheduler_cond);
+            pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+        }
+    }
+    else
+    {
+        log_error(logger, "[EVICT] ✗ Error al enviar solicitud de desalojo al Worker %u",
+                 worker_to_evict_from->worker_id);
+
+        pthread_rwlock_wrlock(workers_list_rwlock);
+        worker_to_evict_from->awaiting_evict_response = false;
+        worker_to_evict_from->evict_request_time = 0;
+        pthread_rwlock_unlock(workers_list_rwlock);
+
+        if (scheduler_args->scheduler_mutex && scheduler_args->scheduler_cond) {
+            pthread_mutex_lock(scheduler_args->scheduler_mutex);
+            pthread_cond_signal(scheduler_args->scheduler_cond);
+            pthread_mutex_unlock(scheduler_args->scheduler_mutex);
+        }
+    }
+}
+
+
+            //AGREGUE
+/*
             // DESALOJO: enviar OP_MASTER_EVICT
             if (worker_to_evict_from)
                 {
@@ -1320,6 +1440,10 @@ void *scheduler_priority_thread(void *arg)
                                  worker_to_evict_from->worker_id);
                     }
                 }
+     
+*/     
+     
+     
         }  // Cierre del if (!has_available_worker ...) de FASE 3
 
         // FASE 4: Asignar query más prioritaria a worker disponible

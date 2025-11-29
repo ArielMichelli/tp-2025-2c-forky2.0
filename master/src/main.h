@@ -37,7 +37,7 @@ typedef struct {
     client_type_t type;
     uint32_t worker_id; // Solo válido si type == CLIENT_TYPE_WORKER
 } t_client_connection;
-
+enum query_state { READY = 0, RUNNING = 1 };
 typedef struct {
     uint32_t query_id;
     int querycontrol_socket;
@@ -47,8 +47,11 @@ typedef struct {
     uint32_t original_priority;  // Prioridad inicial (antes de aging)
     bool is_active;              // false = READY, true = EXEC
     uint32_t pc;                 // Program Counter (para reanudación tras desalojo)
+    uint32_t version;   // para controlar ACKs de EVICT
+    int estado;
     _Atomic(time_t) ready_since; // Timestamp cuando entró a READY (acceso atómico)
 } t_query_session;
+
 
 typedef struct {
     uint32_t worker_id;

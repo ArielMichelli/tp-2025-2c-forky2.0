@@ -111,9 +111,11 @@ int main(int argc, char *argv[])
         if (result == 0)
         {
             log_info(logger, "\x1b[35m## Query <%u>: Se recibe la Query. El path de operaciones es: <%s>\x1b[0m", query_id, received_path);
-
+//agregue
+uint32_t pc = 0;
+//agregue
             // Ejecutar la tarea pasando Storage y Master
-            int exec_result = ejecutar_tarea(query_id, received_path, (int *)&pc, storage_conn, master_conn, logger, config, id_worker);
+            int exec_result = ejecutar_tarea(query_id, received_path, &pc, storage_conn, master_conn, logger, config, id_worker);
 
             free(received_path);
 
