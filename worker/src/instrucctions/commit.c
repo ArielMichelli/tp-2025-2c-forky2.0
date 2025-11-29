@@ -32,7 +32,7 @@ int execute_commit(const char *instruccion, t_log *logger, int storage_fd, uint3
     // Ejecutar flush implícito previo al commit
     char flush_instruction[256];
     snprintf(flush_instruction, sizeof(flush_instruction), "FLUSH %s", file_tag_original);
-    execute_flush(flush_instruction, logger, storage_fd);
+    execute_flush(flush_instruction, logger, storage_fd, query_id);
 
     // Enviar al Storage
     if (protocol_send_worker_commit(storage_fd, file, tag, query_id) < 0) {

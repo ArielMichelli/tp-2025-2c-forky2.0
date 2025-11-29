@@ -25,10 +25,10 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc, int storage_fd, 
 char** leer_script(const char* path_scripts, const char* nombre_instruccion);
 int execute_create(const char *instruccion, t_log *logger, int storage_fd);
 int execute_truncate(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id);
-int execute_write(const char *instruccion, t_log *logger, int storage_fd);
+int execute_write(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id);
 int execute_read(const char *instruccion, t_log *logger, int storage_fd, int master_fd, uint32_t query_id);
 int execute_read_with_error(const char *instruccion, t_log *logger, int storage_fd, int master_fd, uint32_t query_id, char *error_msg_out, size_t error_msg_size);
-int execute_flush(const char *instruccion, t_log *logger, int storage_fd);
+int execute_flush(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id);
 int execute_commit(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id);
 int execute_tag(const char *instruccion, t_log *logger, int storage_fd);
 int execute_delete(const char *instruccion, t_log *logger, int storage_fd);

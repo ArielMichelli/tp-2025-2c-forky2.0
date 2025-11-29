@@ -6,9 +6,9 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 
-static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger);
+static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger, uint32_t query_id);
 
-int execute_write(const char *instruccion, t_log *logger, int storage_fd)
+int execute_write(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id)
 {
     // Parseo de instrucción
     char copia[256];
@@ -79,7 +79,7 @@ int execute_write(const char *instruccion, t_log *logger, int storage_fd)
     }
 
     // Enviar página completa al Storage
-    if (enviar_pagina_storage(storage_fd, file_tag_original, pagina, datos_pagina, logger) != 0) {
+    if (enviar_pagina_storage(storage_fd, file_tag_original, pagina, datos_pagina, logger, query_id) != 0) {
         log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando página %u al Storage", pagina);
         free(datos_pagina);
         return -1;
@@ -90,9 +90,9 @@ int execute_write(const char *instruccion, t_log *logger, int storage_fd)
     return 0;  // Éxito
 }
 
-static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger)
+static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, const void* data, t_log* logger, uint32_t query_id)
 {
-    log_info(logger, "[WRITE] [WORKER → STORAGE] Enviando página %u de %s", numero_pagina, file_tag);
+    log_info(logger, "[WRITE] [WORKER → STORAGE] Enviando página %u de %s para query %u", numero_pagina, file_tag, query_id);
 
     // Separar file:tag
     char file_tag_copia[256];
@@ -107,8 +107,9 @@ static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t 
         return -1;
     }
 
-    // NUEVO PROTOCOLO: [OP][file_len][file][tag_len][tag][block_num][block_data]
+    // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num][block_data]
     uint8_t op = OP_STORAGE_WRITE;
+    uint32_t query_id_net = htonl(query_id);
     uint32_t file_len = strlen(file);
     uint32_t tag_len = strlen(tag);
     uint32_t file_len_net = htonl(file_len);
@@ -117,6 +118,12 @@ static int enviar_pagina_storage(int storage_fd, const char* file_tag, uint32_t 
 
     if (send(storage_fd, &op, 1, MSG_NOSIGNAL) <= 0) {
         log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando operación");
+        return -1;
+    }
+
+    // Enviar query_id
+    if (send(storage_fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando query_id");
         return -1;
     }
 

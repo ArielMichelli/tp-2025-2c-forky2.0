@@ -8,7 +8,7 @@
 extern t_memoria_interna *memoria_worker;
 extern uint32_t current_query_id;
 
-int execute_flush(const char *instruccion, t_log *logger, int storage_fd)
+int execute_flush(const char *instruccion, t_log *logger, int storage_fd, uint32_t query_id)
 {
     // Formato: FLUSH ARCHIVO:TAG
     char file_tag[256];
@@ -65,14 +65,17 @@ int execute_flush(const char *instruccion, t_log *logger, int storage_fd)
         }
         
         uint8_t op = OP_STORAGE_WRITE;
+        uint32_t query_id_net = htonl(query_id);
         uint32_t file_len = strlen(file);
         uint32_t tag_len = strlen(tag);
         uint32_t file_len_net = htonl(file_len);
         uint32_t tag_len_net = htonl(tag_len);
         uint32_t block_num_net = htonl(pagina->numero_pagina);
         
+        // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num][block_data]
         // Enviar solicitud de escritura a Storage
         if (send(storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+            send(storage_fd, &query_id_net, 4, MSG_NOSIGNAL) > 0 &&
             send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
             send(storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
             send(storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
@@ -179,14 +182,17 @@ void flush_all_modified_pages(t_log *logger, int storage_fd)
             }
             
             uint8_t op = OP_STORAGE_WRITE;
+            uint32_t query_id_net = htonl(current_query_id);
             uint32_t file_len = strlen(file);
             uint32_t tag_len = strlen(tag);
             uint32_t file_len_net = htonl(file_len);
             uint32_t tag_len_net = htonl(tag_len);
             uint32_t block_num_net = htonl(pagina->numero_pagina);
             
+            // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num][block_data]
             // Enviar solicitud de escritura a Storage
             if (send(storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+                send(storage_fd, &query_id_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
                 send(storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&

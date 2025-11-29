@@ -435,14 +435,17 @@ int memoria_cargar_pagina(t_pagina* pagina) {
         }
         
         uint8_t op = OP_STORAGE_READ;
+        uint32_t query_id_net = htonl(current_query_id);
         uint32_t file_len = strlen(file);
         uint32_t tag_len = strlen(tag);
         uint32_t file_len_net = htonl(file_len);
         uint32_t tag_len_net = htonl(tag_len);
         uint32_t block_num_net = htonl(pagina->numero_pagina);
         
+        // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num]
         // Continua solamente si todos los send son exitosos ==> >0
         if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+            send(memoria_worker->storage_fd, &query_id_net, 4, MSG_NOSIGNAL) > 0 &&
             send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
             send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
             send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
@@ -618,14 +621,17 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
             void* datos_victima = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);
             
             uint8_t op = OP_STORAGE_WRITE;
+            uint32_t query_id_net = htonl(current_query_id);
             uint32_t file_len = strlen(file);
             uint32_t tag_len = strlen(tag);
             uint32_t file_len_net = htonl(file_len);
             uint32_t tag_len_net = htonl(tag_len);
             uint32_t block_num_net = htonl(victima->numero_pagina);
             
+            // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num][block_data]
             // Enviar solicitud de escritura a Storage
             if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &query_id_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&
@@ -684,13 +690,16 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
             memset(direccion, 0, memoria_worker->tamanio_pagina);
         } else {
             uint8_t op = OP_STORAGE_READ;
+            uint32_t query_id_net = htonl(current_query_id);
             uint32_t file_len = strlen(file);
             uint32_t tag_len = strlen(tag);
             uint32_t file_len_net = htonl(file_len);
             uint32_t tag_len_net = htonl(tag_len);
             uint32_t block_num_net = htonl(nueva_pagina->numero_pagina);
             
+            // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num]
             if (send(memoria_worker->storage_fd, &op, 1, MSG_NOSIGNAL) > 0 &&
+                send(memoria_worker->storage_fd, &query_id_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, &file_len_net, 4, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, file, file_len, MSG_NOSIGNAL) > 0 &&
                 send(memoria_worker->storage_fd, &tag_len_net, 4, MSG_NOSIGNAL) > 0 &&

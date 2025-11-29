@@ -14,7 +14,7 @@
 // =========================================================
 
 // Declaraciones de funciones auxiliares
-static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size);
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size, uint32_t query_id);
 static int cargar_pagina_en_memoria(const char* file_tag, uint32_t numero_pagina, const void* data, uint32_t size, t_log* logger);
 
 // Variable thread-local para almacenar el último mensaje de error de Storage
@@ -89,7 +89,7 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
             // Limpiar mensaje de error anterior
             last_storage_error[0] = '\0';
             
-            if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger, last_storage_error, sizeof(last_storage_error)) != 0) {
+            if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger, last_storage_error, sizeof(last_storage_error), query_id) != 0) {
                 log_error(logger, "[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage", numero_pagina);
                 free(buffer);
                 return -1;  // El mensaje de error está en last_storage_error
@@ -142,14 +142,14 @@ const char* get_last_storage_error(void) {
 // =========================================================
 // 📦 Solicitar página a STORAGE
 // =========================================================
-static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size)
+static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32_t numero_pagina, t_log* logger, char* error_msg_out, size_t error_msg_size, uint32_t query_id)
 {
     // Limpiar mensaje de error
     if (error_msg_out && error_msg_size > 0) {
         error_msg_out[0] = '\0';
     }
     
-    log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u de %s", numero_pagina, file_tag);
+    log_info(logger, "[READ] [WORKER → STORAGE] Solicitando página %u de %s para query %u", numero_pagina, file_tag, query_id);
 
     // Separar file:tag
     char file_tag_copia[256];
@@ -164,8 +164,9 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
         return -1;
     }
 
-    // NUEVO PROTOCOLO: [OP][file_len][file][tag_len][tag][block_num]
+    // NUEVO PROTOCOLO: [OP][query_id][file_len][file][tag_len][tag][block_num]
     uint8_t op = OP_STORAGE_READ;
+    uint32_t query_id_net = htonl(query_id);
     uint32_t file_len = strlen(file);
     uint32_t tag_len = strlen(tag);
     uint32_t file_len_net = htonl(file_len);
@@ -176,6 +177,14 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
         log_error(logger, "[READ] [WORKER → STORAGE] Error enviando operación");
         return -1;
     }
+    log_debug(logger, "[READ] [WORKER → STORAGE] ✅ Enviado OP_STORAGE_READ (0x%02X)", op);
+
+    // Enviar query_id
+    if (send(storage_fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) {
+        log_error(logger, "[READ] [WORKER → STORAGE] Error enviando query_id");
+        return -1;
+    }
+    log_debug(logger, "[READ] [WORKER → STORAGE] ✅ Enviado query_id=%u (network bytes: 0x%08X)", query_id, query_id_net);
 
     // Enviar file
     if (send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) <= 0 ||
