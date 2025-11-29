@@ -79,9 +79,10 @@ bool storage_create_file(t_storage_context* ctx, const char* file_name, const ch
         return false;
     }
     
-    // Log obligatorio
+    // Logs obligatorios
     log_info(ctx->logger, "##%u - File Creado %s:%s", query_id, file_name, tag_name);
-    
+    log_info(ctx->logger, "##%u - Tag creado %s:%s", query_id, file_name, tag_name);
+
     return true;
 }
 
