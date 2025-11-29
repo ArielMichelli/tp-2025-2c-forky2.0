@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # =============================================================================
-# TEST STORAGE_1 - Query Control 4
-# SCRIPT=STORAGE_4, PRIORIDAD=6
+# TEST STORAGE_1 - Query Control 2
+# SCRIPT=STORAGE_2, PRIORIDAD=2
 # =============================================================================
 
 # Colores para output
@@ -17,11 +17,11 @@ NC='\033[0m' # No Color
 # Configuración
 PROJECT_DIR="/home/utnso/tp-2025-2c-Forky-2.0"
 QUERY_CONTROL_DIR="$PROJECT_DIR/query_control"
-SCRIPT_NAME="STORAGE_4"
-PRIORIDAD=6
+SCRIPT_NAME="STORAGE_2"
+PRIORIDAD=2
 
 echo -e "${BLUE}=========================================${NC}"
-echo -e "${BLUE}    TEST STORAGE_1 - Query Control 4    ${NC}"
+echo -e "${BLUE}    TEST STORAGE_1 - Query Control 2    ${NC}"
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${CYAN}Script: ${SCRIPT_NAME}${NC}"
 echo -e "${CYAN}Prioridad: ${PRIORIDAD}${NC}"
@@ -35,9 +35,9 @@ if [ ! -f "$QUERY_CONTROL_DIR/bin/query_control" ]; then
 fi
 
 # Verificar que existe el script de query
-if [ ! -f "$QUERY_CONTROL_DIR/scripts/${SCRIPT_NAME}" ]; then
+if [ ! -f "$QUERY_CONTROL_DIR/${SCRIPT_NAME}" ]; then
     echo -e "${RED}❌ Error: No se encontró el script ${SCRIPT_NAME}${NC}"
-    echo -e "${YELLOW}Verifica que exista en: $QUERY_CONTROL_DIR/scripts/${NC}"
+    echo -e "${YELLOW}Verifica que exista en: $QUERY_CONTROL_DIR/${NC}"
     exit 1
 fi
 
@@ -49,9 +49,9 @@ EXIT_CODE=$?
 
 echo -e "\n${BLUE}=========================================${NC}"
 if [ $EXIT_CODE -eq 0 ]; then
-    echo -e "${GREEN}✅ Query Control 4 (${SCRIPT_NAME}) finalizado exitosamente${NC}"
+    echo -e "${GREEN}✅ Query Control 2 (${SCRIPT_NAME}) finalizado exitosamente${NC}"
 else
-    echo -e "${RED}❌ Query Control 4 (${SCRIPT_NAME}) finalizó con errores (código: $EXIT_CODE)${NC}"
+    echo -e "${RED}❌ Query Control 2 (${SCRIPT_NAME}) finalizó con errores (código: $EXIT_CODE)${NC}"
 fi
 echo -e "${BLUE}=========================================${NC}"
 
