@@ -177,14 +177,12 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
         log_error(logger, "[READ] [WORKER → STORAGE] Error enviando operación");
         return -1;
     }
-    log_debug(logger, "[READ] [WORKER → STORAGE] ✅ Enviado OP_STORAGE_READ (0x%02X)", op);
 
     // Enviar query_id
     if (send(storage_fd, &query_id_net, 4, MSG_NOSIGNAL) <= 0) {
         log_error(logger, "[READ] [WORKER → STORAGE] Error enviando query_id");
         return -1;
     }
-    log_debug(logger, "[READ] [WORKER → STORAGE] ✅ Enviado query_id=%u (network bytes: 0x%08X)", query_id, query_id_net);
 
     // Enviar file
     if (send(storage_fd, &file_len_net, 4, MSG_NOSIGNAL) <= 0 ||

@@ -47,19 +47,14 @@ static void *worker_thread(void *arg)
         if (op == OP_STORAGE_READ)
         {
             log_info(STORAGE_LOG, "Recibido OP_STORAGE_READ");
-            log_debug(STORAGE_LOG, "DEBUG: Esperando query_id (4 bytes)...");
             // === PROTOCOLO: [u8 OP_STORAGE_READ][u32 query_id][u32 file_len][file][u32 tag_len][tag][u32 block_num]
             uint32_t query_id_net, file_len_net, tag_len_net, block_num_net;
             
             // Leer query_id
-            ssize_t recv_bytes = recv(fd, &query_id_net, 4, 0);
-            log_debug(STORAGE_LOG, "DEBUG: recv() retornó %zd bytes para query_id", recv_bytes);
-            if (recv_bytes <= 0) {
-                log_error(STORAGE_LOG, "ERROR: No se pudo leer query_id (errno=%d: %s)", errno, strerror(errno));
+            if (recv(fd, &query_id_net, 4, 0) <= 0) {
                 break;
             }
             uint32_t query_id = ntohl(query_id_net);
-            log_debug(STORAGE_LOG, "DEBUG: ✅ Recibido query_id=%u (network bytes: 0x%08X)", query_id, query_id_net);
             
             // Leer file
             if (recv(fd, &file_len_net, 4, 0) <= 0) {
