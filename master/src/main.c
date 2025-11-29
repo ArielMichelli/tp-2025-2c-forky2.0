@@ -39,16 +39,6 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    // Validar TIEMPO_AGING para PRIORIDADES
-    if (strcmp(config->algoritmo_planning, "PRIORIDADES") == 0 && config->tiempo_aging <= 0)
-    {
-        log_error(logger, "[x] ERROR: ALGORITMO_PLANIFICACION=PRIORIDADES requiere TIEMPO_AGING > 0");
-        log_error(logger, "[x] TIEMPO_AGING actual: %d ms", config->tiempo_aging);
-        log_error(logger, "[x] Por favor, configure TIEMPO_AGING con un valor mayor a 0 en el archivo de configuración.");
-        error_show("[[Abortar!]] TIEMPO_AGING debe ser > 0 cuando se usa PRIORIDADES.");
-        return EXIT_FAILURE;
-    }
-
     // Crear servidor de query controls
     int server_socket = create_server(logger, config);
     if (server_socket < 0)
@@ -122,29 +112,33 @@ int main(int argc, char *argv[])
         pthread_create(&scheduler_tid, NULL, scheduler_priority_thread, scheduler_args);
         pthread_detach(scheduler_tid);
         
-        // Lanzar aging_thread solo para PRIORIDADES
-        pthread_t aging_tid;
-        t_scheduler_args *aging_args = malloc(sizeof(t_scheduler_args));
-        if (!aging_args) {
-            log_error(logger, "[x] Error de memoria al crear aging_args");
-            return EXIT_FAILURE;
+        // Lanzar aging_thread solo si TIEMPO_AGING > 0
+        if (config->tiempo_aging > 0) {
+            pthread_t aging_tid;
+            t_scheduler_args *aging_args = malloc(sizeof(t_scheduler_args));
+            if (!aging_args) {
+                log_error(logger, "[x] Error de memoria al crear aging_args");
+                return EXIT_FAILURE;
+            }
+            // Copiar los mismos argumentos
+            aging_args->logger = logger;
+            aging_args->query_sessions = query_sessions;
+            aging_args->queries_by_id = queries_by_id;
+            aging_args->query_sessions_rwlock = &query_sessions_rwlock;
+            aging_args->workers_list = workers_list;
+            aging_args->workers_by_socket = workers_by_socket;
+            aging_args->workers_list_rwlock = &workers_list_rwlock;
+            aging_args->scheduler_cond = &scheduler_cond;
+            aging_args->scheduler_mutex = &scheduler_mutex;
+            aging_args->tiempo_aging_ms = config->tiempo_aging;
+            
+            pthread_create(&aging_tid, NULL, aging_thread, aging_args);
+            pthread_detach(aging_tid);
+            
+            log_info(logger, "[✓] Ejecutando las instrucciones con el planificador por PRIORIDADES (con Aging)");
+        } else {
+            log_info(logger, "[✓] Ejecutando las instrucciones con el planificador por PRIORIDADES (sin Aging)");
         }
-        // Copiar los mismos argumentos
-        aging_args->logger = logger;
-        aging_args->query_sessions = query_sessions;
-        aging_args->queries_by_id = queries_by_id;
-        aging_args->query_sessions_rwlock = &query_sessions_rwlock;
-        aging_args->workers_list = workers_list;
-        aging_args->workers_by_socket = workers_by_socket;
-        aging_args->workers_list_rwlock = &workers_list_rwlock;
-        aging_args->scheduler_cond = &scheduler_cond;
-        aging_args->scheduler_mutex = &scheduler_mutex;
-        aging_args->tiempo_aging_ms = config->tiempo_aging;
-        
-        pthread_create(&aging_tid, NULL, aging_thread, aging_args);
-        pthread_detach(aging_tid);
-        
-        log_info(logger, "[✓] Ejecutando las instrucciones con el planificador por PRIORIDADES");
     }
     
     // Lanzar watchdog thread (para todos los algoritmos)

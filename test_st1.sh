@@ -44,7 +44,7 @@ fi
 cd "$QUERY_CONTROL_DIR" || exit 1
 
 echo -e "\n${MAGENTA}▶️  Ejecutando Query Control...${NC}"
-./bin/query_control "$SCRIPT_NAME" "$PRIORIDAD"
+./bin/query_control query.config "$SCRIPT_NAME" "$PRIORIDAD"
 EXIT_CODE=$?
 
 echo -e "\n${BLUE}=========================================${NC}"
