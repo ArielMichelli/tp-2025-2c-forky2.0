@@ -114,13 +114,15 @@ int execute_flush(const char *instruccion, t_log *logger, int storage_fd, uint32
     if (paginas_fallidas > 0) {
         log_warning(logger, "[FLUSH] %s: %d páginas escritas, %d fallidas", 
                     file_tag, paginas_escritas, paginas_fallidas);
+        return -1;
     } else {
         log_info(logger, "[FLUSH] %s: %d páginas persistidas exitosamente en Storage", 
                  file_tag, paginas_escritas);
+        return 0;
     }
 }
 
-void flush_all_modified_pages(t_log *logger, int storage_fd)
+int flush_all_modified_pages(t_log *logger, int storage_fd)
 {
     if (!memoria_worker || !memoria_worker->tablas_paginas) {
         log_debug(logger, "[FLUSH] No hay memoria inicializada o tablas de páginas");

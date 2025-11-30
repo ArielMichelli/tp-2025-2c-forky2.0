@@ -805,7 +805,7 @@ int protocol_recv_worker_evict_ack_timeout(int fd, uint32_t *out_query_id, uint3
     }
     
     // Intentar recibir con timeout
-    int result = protocol_recv_worker_evict_ack(fd, out_query_id, out_pc, &out_version);
+    int result = protocol_recv_worker_evict_ack(fd, out_query_id, out_pc, out_version);
     
     // Restaurar modo blocking (timeout 0)
     tv.tv_sec = 0;

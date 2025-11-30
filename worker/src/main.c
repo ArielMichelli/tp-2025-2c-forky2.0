@@ -123,7 +123,8 @@ int main(int argc, char *argv[])
 uint32_t pc = 0;
 //agregue
             // Ejecutar la tarea pasando Storage y Master
-            int exec_result = ejecutar_tarea(query_id, received_path, &pc, storage_conn, master_conn, logger, config, id_worker);
+            uint32_t worker_id = (uint32_t)atoi(id_worker);
+            int exec_result = ejecutar_tarea(query_id, received_path, &pc, storage_conn, master_conn, logger, config, worker_id);
 
             free(received_path);
 
