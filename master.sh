@@ -17,11 +17,7 @@ MASTER_DIR="/home/utnso/tp-2025-2c-Forky-2.0/master"
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${BLUE}          EJECUTANDO MASTER             ${NC}"
 echo -e "${BLUE}=========================================${NC}"
-echo -e "Módulo: ${YELLOW}Servidor Master${NC}"
-echo -e "Función: ${YELLOW}Servidor principal del sistema${NC}"
-echo -e "Parámetros: ${YELLOW}Ninguno (servidor)${NC}"
-echo -e "Directorio: ${YELLOW}$MASTER_DIR${NC}"
-echo -e "${BLUE}=========================================${NC}"
+
 
 # Cambiar al directorio de Master
 cd "$MASTER_DIR" || {
@@ -45,27 +41,6 @@ if [ ! -f "$CONFIG_FILE" ]; then
     echo -e "${CYAN}[INFO]${NC} Master puede usar configuración por defecto"
 fi
 
-# Mostrar información del binario
-echo -e "${BLUE}[INFO]${NC} Verificando binario..."
-binary_size=$(ls -lh "./bin/master" | awk '{print $5}')
-echo -e "       Binario: $binary_size bytes"
-
-if [ -f "$CONFIG_FILE" ]; then
-    config_size=$(ls -lh "$CONFIG_FILE" | awk '{print $5}')
-    echo -e "       Config: $config_size bytes"
-fi
-
-# Mostrar información de red (puertos que podría usar)
-echo -e "\n${CYAN}[NETWORK]${NC} Información de red:"
-echo -e "          Master actuará como servidor principal"
-echo -e "          Escuchará conexiones de Query Control y Worker"
-echo -e "          Verifique que no haya otros procesos usando los puertos configurados"
-
-echo -e "\n${GREEN}🚀 Iniciando Master...${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${CYAN}[NOTA]${NC} Master es un servidor - mantendrá la ejecución hasta que lo detengas"
-echo -e "${CYAN}[CTRL+C]${NC} Para detener el servidor Master"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 
 # Ejecutar Master (no recibe parámetros según la implementación)
 ./bin/master

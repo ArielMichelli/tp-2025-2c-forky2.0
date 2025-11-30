@@ -20,11 +20,6 @@ STORAGE_DIR="/home/utnso/tp-2025-2c-Forky-2.0/storage"
 echo -e "${BLUE}=========================================${NC}"
 echo -e "${BLUE}         EJECUTANDO STORAGE             ${NC}"
 echo -e "${BLUE}=========================================${NC}"
-echo -e "Módulo: ${YELLOW}Storage (Almacenamiento)${NC}"
-echo -e "Función: ${YELLOW}Gestión de archivos y bloques${NC}"
-echo -e "Configuración: ${YELLOW}$CONFIG_FILE${NC}"
-echo -e "Directorio: ${YELLOW}$STORAGE_DIR${NC}"
-echo -e "${BLUE}=========================================${NC}"
 
 # Cambiar al directorio de Storage
 cd "$STORAGE_DIR" || {
@@ -47,13 +42,6 @@ if [ ! -f "$CONFIG_FILE" ]; then
     exit 1
 fi
 
-# Mostrar información de los archivos
-echo -e "${BLUE}[INFO]${NC} Verificando archivos..."
-binary_size=$(ls -lh "./bin/storage" | awk '{print $5}')
-config_size=$(ls -lh "$CONFIG_FILE" | awk '{print $5}')
-echo -e "       Binario: $binary_size bytes"
-echo -e "       Config: $config_size bytes"
-
 # Verificar directorio de bloques (si existe)
 if [ -d "bloques" ]; then
     block_count=$(find bloques -name "*.dat" 2>/dev/null | wc -l)
@@ -65,18 +53,6 @@ else
     echo -e "       Directorio de bloques: Se creará automáticamente"
 fi
 
-# Mostrar información de red y funcionalidad
-echo -e "\n${CYAN}[STORAGE]${NC} Información del módulo:"
-echo -e "          Storage actúa como servidor de almacenamiento"
-echo -e "          Escuchará conexiones de Workers"
-echo -e "          Gestionará archivos y bloques de datos"
-echo -e "          Implementará algoritmos de asignación de bloques"
-
-echo -e "\n${GREEN}🚀 Iniciando Storage...${NC}"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${CYAN}[NOTA]${NC} Storage es un servidor - mantendrá la ejecución hasta que lo detengas"
-echo -e "${CYAN}[CTRL+C]${NC} Para detener el servidor Storage"
-echo -e "${BLUE}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 
 # Ejecutar Storage con su archivo de configuración
 ./bin/storage "$CONFIG_FILE"

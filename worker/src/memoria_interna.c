@@ -193,7 +193,7 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
         char *tag = strtok(NULL, ":");
         
         if (file && tag) {
-            log_info(logger, "\x1b[35mQuery %u: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
                      current_query_id, file, tag, numero_pagina);
         }
         
@@ -281,7 +281,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
         char *tag = strtok(NULL, ":");
         
         if (file && tag) {
-            log_info(logger, "\x1b[35m## Query <%u>: - Page Fault - File: %s - Tag: %s - Pagina: %u\x1b[0m",
+            log_info(logger, "\x1b[35m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
                      current_query_id, file, tag, numero_pagina);
         }
         
@@ -409,9 +409,9 @@ int memoria_cargar_pagina(t_pagina* pagina) {
     
     // Logs obligatorios de asignación de marco y memoria add
     if (file && tag) {
-        log_info(logger, "\x1b[35mQuery %u: Se asigna el Marco: %u a la Página: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
+        log_info(logger, "\x1b[35m## Query <%u>: Se asigna el Marco: %u a la Página: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
                  current_query_id, marco, pagina->numero_pagina, file, tag);
-        log_info(logger, "\x1b[35mQuery %u: - Memoria Add - File: %s - Tag: %s - Pagina: %u - Marco: %u\x1b[0m",
+        log_info(logger, "\x1b[35m## Query <%u>: - Memoria Add - File: %s - Tag: %s - Pagina: %u - Marco: %u\x1b[0m",
                  current_query_id, file, tag, pagina->numero_pagina, marco);
     }
     
@@ -517,7 +517,7 @@ int memoria_descargar_pagina(t_pagina* pagina) {
     
     // Log obligatorio de liberación de marco
     if (file && tag) {
-        log_info(logger, "\x1b[35mQuery %u: Se libera el Marco: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
+        log_info(logger, "\x1b[35m## Query <%u>: Se libera el Marco: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
                  current_query_id, marco, file, tag);
     }
     
@@ -532,7 +532,7 @@ t_pagina* memoria_seleccionar_victima_lru(void) {
     if (!memoria_worker) return NULL;
     
     t_pagina* victima = NULL;
-    time_t tiempo_mas_antiguo = time(NULL);
+    time_t tiempo_mas_antiguo = LONG_MAX;  // Buscar el mínimo (más antiguo)
     
     for (int i = 0; i < list_size(memoria_worker->tablas_paginas); i++) {
         t_tabla_paginas* tabla = list_get(memoria_worker->tablas_paginas, i);
@@ -552,35 +552,47 @@ t_pagina* memoria_seleccionar_victima_clock_m(void) {
     if (!memoria_worker) return NULL;
     
     uint32_t inicial = memoria_worker->clock_pointer;
-    bool segunda_vuelta = false;
+    uint32_t vueltas = 0;
     
-    do {
+    // CLOCK-M con 4 clases:
+    // Clase 0: (R=0, M=0) - Reemplazar inmediatamente
+    // Clase 1: (R=0, M=1) - Candidata en segunda vuelta
+    // Clase 2: (R=1, M=0) - Limpiar R y continuar
+    // Clase 3: (R=1, M=1) - Limpiar R y continuar
+    
+    while (vueltas < 2) {
         t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
         
         if (pagina_actual && pagina_actual->presente) {
+            // Clase 0: (R=0, M=0) - Mejor candidata
             if (!pagina_actual->referenciada && !pagina_actual->modificada) {
                 memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
                 return pagina_actual;
             }
             
-            if (segunda_vuelta && pagina_actual->referenciada) {
-                pagina_actual->referenciada = false;
-            }
-            
-            if (!pagina_actual->referenciada && pagina_actual->modificada && segunda_vuelta) {
+            // Clase 1: (R=0, M=1) - Candidata en segunda vuelta
+            if (!pagina_actual->referenciada && pagina_actual->modificada && vueltas > 0) {
                 memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
                 return pagina_actual;
             }
+            
+            // Clases 2 y 3: (R=1, M=x) - Limpiar bit de referencia
+            if (pagina_actual->referenciada) {
+                pagina_actual->referenciada = false;
+            }
         }
         
+        // Avanzar puntero
         memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
         
-        if (memoria_worker->clock_pointer == inicial && !segunda_vuelta) {
-            segunda_vuelta = true;
+        // Detectar vuelta completa
+        if (memoria_worker->clock_pointer == inicial) {
+            vueltas++;
         }
-        
-    } while (memoria_worker->clock_pointer != inicial || !segunda_vuelta);
+    }
     
+    // Fallback: Si después de 2 vueltas no encontró nada, retornar la actual
+    // (esto solo ocurriría si todos los marcos están vacíos)
     t_pagina* victima = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
     memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
     
