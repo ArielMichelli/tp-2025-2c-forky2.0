@@ -194,7 +194,7 @@ int main(int argc, char *argv[])
             pthread_create(&client_thread, NULL, handle_client_thread, args);
             pthread_detach(client_thread);
         }
-        // usleep(100000); // 100ms
+        usleep(100000); // 100ms - Evita busy-wait si accept falla
     }
 
     return EXIT_SUCCESS;

@@ -13,7 +13,7 @@ NC='\033[0m' # No Color
 
 # Parámetros para Worker 2
 CONFIG_FILE="Worker2.config"
-WORKER_ID="002"
+WORKER_ID="2"
 
 # Directorio del módulo Worker
 WORKER_DIR="/home/utnso/tp-2025-2c-Forky-2.0/worker"
