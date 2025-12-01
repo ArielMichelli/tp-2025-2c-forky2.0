@@ -203,7 +203,7 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
         }
     }
     
-    pagina->referenciada = true;
+    pagina->uso = true;
     pagina->ultimo_acceso = time(NULL);
     
     void* direccion = (char*)memoria_worker->memoria_base + (pagina->marco * memoria_worker->tamanio_pagina) + offset;
@@ -291,7 +291,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
         }
     }
     
-    pagina->referenciada = true;
+    pagina->uso = true;
     pagina->modificada = true;
     pagina->ultimo_acceso = time(NULL);
     
@@ -360,7 +360,7 @@ t_pagina* memoria_crear_pagina(uint32_t numero_pagina, const char* file_tag) {
     pagina->marco = 0;
     pagina->presente = false;
     pagina->modificada = false;
-    pagina->referenciada = false;
+    pagina->uso = false;
     pagina->file_tag = strdup(file_tag);
     pagina->ultimo_acceso = time(NULL);
     
@@ -554,31 +554,31 @@ t_pagina* memoria_seleccionar_victima_clock_m(void) {
     uint32_t inicial = memoria_worker->clock_pointer;
     uint32_t vueltas = 0;
     
-    // CLOCK-M con 4 clases:
-    // Clase 0: (R=0, M=0) - Reemplazar inmediatamente
-    // Clase 1: (R=0, M=1) - Candidata en segunda vuelta
-    // Clase 2: (R=1, M=0) - Limpiar R y continuar
-    // Clase 3: (R=1, M=1) - Limpiar R y continuar
+    // CLOCK-M con 4 clases(U,M):
+    // Clase 0: (U=0, M=0) - Reemplazar inmediatamente
+    // Clase 1: (U=0, M=1) - Candidata en segunda vuelta
+    // Clase 2: (U=1, M=0) - Limpiar U y continuar
+    // Clase 3: (U=1, M=1) - Limpiar U y continuar
     
     while (vueltas < 2) {
         t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
         
         if (pagina_actual && pagina_actual->presente) {
-            // Clase 0: (R=0, M=0) - Mejor candidata
-            if (!pagina_actual->referenciada && !pagina_actual->modificada) {
+            // Clase 0: (U=0, M=0) - Mejor candidata
+            if (!pagina_actual->uso && !pagina_actual->modificada) {
                 memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
                 return pagina_actual;
             }
             
-            // Clase 1: (R=0, M=1) - Candidata en segunda vuelta
-            if (!pagina_actual->referenciada && pagina_actual->modificada && vueltas > 0) {
+            // Clase 1: (U=0, M=1) - Candidata en segunda vuelta
+            if (!pagina_actual->uso && pagina_actual->modificada && vueltas > 0) {
                 memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
                 return pagina_actual;
             }
             
-            // Clases 2 y 3: (R=1, M=x) - Limpiar bit de referencia
-            if (pagina_actual->referenciada) {
-                pagina_actual->referenciada = false;
+            // Clases 2 y 3: (U=1, M=x) - Limpiar bit de uso
+            if (pagina_actual->uso) {
+                pagina_actual->uso = false;
             }
         }
         

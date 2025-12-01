@@ -30,7 +30,7 @@ typedef struct {
     uint32_t marco;              // Marco físico donde está cargada
     bool presente;               // Si la página está en memoria física
     bool modificada;             // Bit de modificación (dirty bit)
-    bool referenciada;           // Bit de referencia (para algoritmos de reemplazo)
+    bool uso;                    // Bit de uso (para algoritmos de reemplazo)
     char* file_tag;              // File:Tag al que pertenece esta página
     time_t ultimo_acceso;        // Timestamp del último acceso (para LRU)
 } t_pagina;
