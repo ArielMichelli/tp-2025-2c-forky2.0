@@ -528,6 +528,8 @@ int memoria_descargar_pagina(t_pagina* pagina) {
 // ALGORITMOS DE REEMPLAZO DE PÁGINAS
 // ========================================
 
+// ALGORITMO DE REEMPLAZO LRU
+// Selecciona la página con el tiempo de último acceso más antiguo
 t_pagina* memoria_seleccionar_victima_lru(void) {
     if (!memoria_worker) return NULL;
     
@@ -548,37 +550,49 @@ t_pagina* memoria_seleccionar_victima_lru(void) {
     return victima;
 }
 
+// ALGORITMO DE REEMPLAZO CLOCK-M
+// Implementación del algoritmo CLOCK modificado (CLOCK-M)
+// Basado en la teoría vista en Clases
 t_pagina* memoria_seleccionar_victima_clock_m(void) {
     if (!memoria_worker) return NULL;
     
     uint32_t inicial = memoria_worker->clock_pointer;
     uint32_t vueltas = 0;
     
-    // CLOCK-M con 4 clases(U,M):
-    // Clase 0: (U=0, M=0) - Reemplazar inmediatamente
-    // Clase 1: (U=0, M=1) - Candidata en segunda vuelta
-    // Clase 2: (U=1, M=0) - Limpiar U y continuar
-    // Clase 3: (U=1, M=1) - Limpiar U y continuar
+    // CLOCK-M según teoría vista en Clases:
+    // 1ª vuelta: Buscar (U=0, M=0) SIN modificar U
+    // 2ª vuelta: Buscar (U=0, M=1) limpiando U de páginas (U=1)
+    // 3ª vuelta: Repetir desde el inicio ( hasta encontrar: (U=0, M=0) o (U=0, M=1))
     
-    while (vueltas < 2) {
+    while (vueltas < 3) {
         t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
         
         if (pagina_actual && pagina_actual->presente) {
-            // Clase 0: (U=0, M=0) - Mejor candidata
-            if (!pagina_actual->uso && !pagina_actual->modificada) {
-                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-                return pagina_actual;
+            // Primera vuelta: Buscar (U=0, M=0) sin tocar el bit de Uso
+            if (vueltas == 0) {
+                if (!pagina_actual->uso && !pagina_actual->modificada) {
+                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                    return pagina_actual;
+                }
+                // No modificar U en primera vuelta, solo avanza
             }
-            
-            // Clase 1: (U=0, M=1) - Candidata en segunda vuelta
-            if (!pagina_actual->uso && pagina_actual->modificada && vueltas > 0) {
-                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-                return pagina_actual;
+            // Segunda vuelta: Buscar (U=0, M=1) y limpiar U de (U=1)
+            else if (vueltas == 1) {
+                if (!pagina_actual->uso && pagina_actual->modificada) {
+                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                    return pagina_actual;
+                }
+                // Limpiar U de páginas con U=1
+                if (pagina_actual->uso) {
+                    pagina_actual->uso = false;
+                }
             }
-            
-            // Clases 2 y 3: (U=1, M=x) - Limpiar bit de uso
-            if (pagina_actual->uso) {
-                pagina_actual->uso = false;
+            // Tercera vuelta: Tomar cualquier (U=0) que ahora debe existir
+            else {
+                if (!pagina_actual->uso) {
+                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                    return pagina_actual;
+                }
             }
         }
         
@@ -591,7 +605,7 @@ t_pagina* memoria_seleccionar_victima_clock_m(void) {
         }
     }
     
-    // Fallback: Si después de 2 vueltas no encontró nada, retornar la actual
+    // Fallback: Si después de 3 vueltas no encontró nada, retornar la actual
     // (esto solo ocurriría si todos los marcos están vacíos)
     t_pagina* victima = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
     memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;

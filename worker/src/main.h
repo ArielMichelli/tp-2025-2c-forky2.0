@@ -63,7 +63,7 @@ typedef struct {
     t_list* tablas_paginas;      // Lista de t_tabla_paginas
     
     pthread_mutex_t mutex_memoria; // Mutex para acceso concurrente
-    bool inicializada;           // Flag para verificar si está inicializada
+    bool inicializada;             // Flag para verificar si está inicializada
 
     int storage_fd;
     t_log* logger;
