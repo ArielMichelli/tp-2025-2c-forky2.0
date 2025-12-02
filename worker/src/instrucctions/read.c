@@ -1,4 +1,5 @@
 #include "instructions.h"
+#include "../main.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -90,7 +91,8 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
             last_storage_error[0] = '\0';
             
             if (solicitar_pagina_storage(storage_fd, file_tag_completo, numero_pagina, logger, last_storage_error, sizeof(last_storage_error), query_id) != 0) {
-                log_error(logger, "[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage", numero_pagina);
+                log_error(logger, "\x1b[1;31m[READ] [WORKER → STORAGE] Error al solicitar página %u a Storage\x1b[0m", numero_pagina);
+                log_error(logger, "\x1b[1;31m[READ] Error guardado: %s\x1b[0m", last_storage_error[0] != '\0' ? last_storage_error : "(sin mensaje)");
                 free(buffer);
                 return -1;  // El mensaje de error está en last_storage_error
             }
@@ -104,7 +106,16 @@ int execute_read(const char *instruccion, t_log *logger, int storage_fd, int mas
             );
 
             if (resultado_lectura != 0) {
-                log_error(logger, "[READ] [WORKER] Fallo al leer página %u incluso tras cargarla desde Storage", numero_pagina);
+                // Intentar obtener el error específico de Storage
+                const char* error_memoria = memoria_get_ultimo_error_storage();
+                if (error_memoria) {
+                    snprintf(last_storage_error, sizeof(last_storage_error), "%s", error_memoria);
+                    log_error(logger, "[READ] [WORKER] %s", error_memoria);
+                } else {
+                    snprintf(last_storage_error, sizeof(last_storage_error), 
+                             "ERROR: Fallo al leer página %u desde Storage", numero_pagina);
+                    log_error(logger, "[READ] [WORKER] Fallo al leer página %u incluso tras cargarla desde Storage", numero_pagina);
+                }
                 free(buffer);
                 return -1;
             }
@@ -212,26 +223,15 @@ static int solicitar_pagina_storage(int storage_fd, const char* file_tag, uint32
     }
 
     if (response != ST_OK) {
-        // Recibir mensaje de error de Storage (nuevo protocolo)
-        uint32_t msg_len_net;
-        if (recv(storage_fd, &msg_len_net, 4, MSG_WAITALL) == 4) {
-            uint32_t msg_len = ntohl(msg_len_net);
-            if (msg_len > 0 && msg_len < 512) {
-                char storage_error[512];
-                if (recv(storage_fd, storage_error, msg_len, MSG_WAITALL) == (ssize_t)msg_len) {
-                    storage_error[msg_len] = '\0';
-                    log_error(logger, "[READ] [STORAGE → WORKER] Error de Storage: %s", storage_error);
-                    
-                    // Copiar mensaje de error al parámetro de salida
-                    if (error_msg_out && error_msg_size > 0) {
-                        strncpy(error_msg_out, storage_error, error_msg_size - 1);
-                        error_msg_out[error_msg_size - 1] = '\0';
-                    }
-                }
-            }
-        } else {
-            log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó error al leer %s:%s bloque %u", 
-                     file, tag, numero_pagina);
+        // Storage reportó error (bloque fuera de límite, archivo no existe, etc.)
+        log_error(logger, "[READ] [STORAGE → WORKER] Storage reportó ST_ERROR (0x%02X) al leer %s:%s bloque %u", 
+                 response, file, tag, numero_pagina);
+        
+        // Guardar mensaje de error descriptivo
+        if (error_msg_out && error_msg_size > 0) {
+            snprintf(error_msg_out, error_msg_size,
+                     "ERROR: Storage reportó bloque %u fuera de límite o no disponible para %s:%s",
+                     numero_pagina, file, tag);
         }
         return -1;
     }

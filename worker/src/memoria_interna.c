@@ -13,6 +13,7 @@
 // ========================================
 t_memoria_interna *memoria_worker = NULL;
 uint32_t current_query_id = 0;  // ID de la query actualmente en ejecución
+static char ultimo_error_storage[512] = {0};  // Último error reportado por Storage
 
 // ========================================
 // FUNCIONES AUXILIARES PRIVADAS
@@ -198,10 +199,14 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
         }
         
         if (memoria_cargar_pagina(pagina) < 0) {
+            // El error específico ya está guardado en ultimo_error_storage
             pthread_mutex_unlock(&memoria_worker->mutex_memoria);
             return -1;
         }
     }
+    
+    // Limpiar error anterior si la carga fue exitosa
+    ultimo_error_storage[0] = '\0';
     
     pagina->uso = true;
     pagina->ultimo_acceso = time(NULL);
@@ -286,10 +291,14 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
         }
         
         if (memoria_cargar_pagina(pagina) < 0) {
+            // El error específico ya está guardado en ultimo_error_storage
             pthread_mutex_unlock(&memoria_worker->mutex_memoria);
             return -1;
         }
     }
+    
+    // Limpiar error anterior si la carga fue exitosa
+    ultimo_error_storage[0] = '\0';
     
     pagina->uso = true;
     pagina->modificada = true;
@@ -476,6 +485,11 @@ int memoria_cargar_pagina(t_pagina* pagina) {
                     // Storage reportó error (ST_ERROR) - la página no existe o está fuera del límite
                     log_error(logger, "\x1b[1;31m[Page Fault] Storage reportó ST_ERROR (0x%02X) para página %u de %s - Página fuera del límite\x1b[0m", 
                              response, pagina->numero_pagina, pagina->file_tag);
+                    
+                    // Guardar error para propagación
+                    snprintf(ultimo_error_storage, sizeof(ultimo_error_storage),
+                             "ERROR: Storage reportó bloque %u fuera de límite para %s",
+                             pagina->numero_pagina, pagina->file_tag);
                     return -1;
                 }
             } else {
@@ -783,4 +797,8 @@ void* memoria_get_datos_pagina(int marco) {
         return NULL;
 
     return (char*)memoria_worker->memoria_base + (marco * memoria_worker->tamanio_pagina);
+}
+
+const char* memoria_get_ultimo_error_storage(void) {
+    return ultimo_error_storage[0] != '\0' ? ultimo_error_storage : NULL;
 }

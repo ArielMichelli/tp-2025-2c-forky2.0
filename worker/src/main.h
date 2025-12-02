@@ -123,6 +123,9 @@ t_algoritmo_reemplazo parse_algoritmo_reemplazo(const char* algoritmo_str);
 int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, void* buffer, uint32_t tamanio);
 int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, const void* datos, uint32_t tamanio);
 
+// Obtener último error de Storage
+const char* memoria_get_ultimo_error_storage(void);
+
 // Utilidades y debugging
 void memoria_interna_dump(void);
 uint32_t memoria_marcos_libres(void);
