@@ -90,10 +90,10 @@ echo -e "${MAGENTA}║                 FASE 2: TESTS DE PROPAGACIÓN DE ERRORES 
 echo -e "${MAGENTA}╚════════════════════════════════════════════════════════════════════╝${NC}\n"
 
 ERROR_TESTS=(
-    "test_file_existente.sh:FILE_EXISTENTE:CREATE en archivo duplicado"
-    "test_escritura_commited.sh:ESCRITURA_ARCHIVO_COMMITED:WRITE después de COMMIT"
-    "test_lectura_limite.sh:LECTURA_FUERA_DEL_LIMITE:READ fuera del límite"
-    "test_tag_existente.sh:TAG_EXISTENTE:TAG duplicado"
+    "file_existente.sh:FILE_EXISTENTE:CREATE en archivo duplicado"
+    "escritura_archivo_commited.sh:ESCRITURA_ARCHIVO_COMMITED:WRITE después de COMMIT"
+    "lectura_fuera_del_limite.sh:LECTURA_FUERA_DEL_LIMITE:READ fuera del límite"
+    "tag_existente.sh:TAG_EXISTENTE:TAG duplicado"
 )
 
 ERROR_SUCCESS=0
