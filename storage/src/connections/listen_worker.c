@@ -412,14 +412,64 @@ static void *worker_thread(void *arg)
                 free(tag_dst);
             }
 
-            // ========== DELETE / FLUSH / COMMIT ==========
-            else if (op == OP_STORAGE_DELETE || op == OP_STORAGE_FLUSH || op == OP_STORAGE_COMMIT)
+            // ========== DELETE ==========
+            else if (op == OP_STORAGE_DELETE)
             {
-                const char *op_name =
-                    (op == OP_STORAGE_DELETE) ? "DELETE" :
-                    (op == OP_STORAGE_FLUSH)  ? "FLUSH"  : "COMMIT";
+                log_info(STORAGE_LOG, "Recibido OP_STORAGE_DELETE");
 
-                log_info(STORAGE_LOG, "Recibido %s (mock)", op_name);
+                uint32_t file_tag_len_net;
+                if (recv_all(fd, &file_tag_len_net, 4) <= 0) {
+                    log_error(STORAGE_LOG, "[DELETE] Error recibiendo longitud de file:tag");
+                    break;
+                }
+
+                uint32_t file_tag_len = ntohl(file_tag_len_net);
+                char *file_tag = malloc(file_tag_len + 1);
+                if (!file_tag) {
+                    log_error(STORAGE_LOG, "[DELETE] Error al allocar memoria para file:tag");
+                    break;
+                }
+
+                if (recv_all(fd, file_tag, file_tag_len) < 0) {
+                    log_error(STORAGE_LOG, "[DELETE] Error recibiendo file:tag");
+                    free(file_tag);
+                    break;
+                }
+                file_tag[file_tag_len] = '\0';
+
+                log_info(STORAGE_LOG, "DELETE recibido para tag %s", file_tag);
+
+                // Parsear "FILE:TAG"
+                char *colon = strchr(file_tag, ':');
+                if (!colon) {
+                    log_error(STORAGE_LOG, "[DELETE] Formato inválido: '%s'. Esperado FILE:TAG", file_tag);
+                    send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                    free(file_tag);
+                    continue;
+                }
+
+                *colon = '\0';
+                char *file_name = file_tag;
+                char *tag_name  = colon + 1;
+
+                // Podés usar query_id = 0 o no loguearlo, ya que Worker no manda query_id
+                if (!storage_delete_tag(storage_ctx, file_name, tag_name, 0)) {
+                    log_error(STORAGE_LOG, "[DELETE] Error en storage_delete_tag para %s:%s", file_name, tag_name);
+                    send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
+                } else {
+                    log_info(STORAGE_LOG, "Tag %s:%s eliminado correctamente", file_name, tag_name);
+                    send(fd, (uint8_t[]){ST_OK}, 1, 0);
+                }
+
+                free(file_tag);
+            }
+
+            // ========== FLUSH / COMMIT ==========
+            else if (op == OP_STORAGE_FLUSH || op == OP_STORAGE_COMMIT)
+            {
+                const char *op_name = (op == OP_STORAGE_FLUSH) ? "FLUSH" : "COMMIT";
+
+                log_info(STORAGE_LOG, "Recibido %s", op_name);
 
                 // Leer query_id
                 uint32_t query_id_net;
@@ -443,7 +493,6 @@ static void *worker_thread(void *arg)
                 }
                 file[file_len] = '\0';
 
-                // Leer tag (si es COMMIT/FLUSH)
                 char *tag = NULL;
                 if (op == OP_STORAGE_COMMIT || op == OP_STORAGE_FLUSH) {
                     uint32_t tag_len_net;
@@ -467,43 +516,15 @@ static void *worker_thread(void *arg)
                     tag[tag_len] = '\0';
                 }
 
-                // Ejecutar operación real según el tipo
-                if (op == OP_STORAGE_DELETE) {
-                    // DELETE solo recibe file (que en realidad es file:tag completo)
-                    // file contiene 'file:tag'
-                    log_info(STORAGE_LOG, "##%u - Tag Eliminado %s", query_id, file);
-                    
-                    // Parsear file:tag para extraer file_name y tag_name
-                    char *colon = strchr(file, ':');
-                    if (colon) {
-                        *colon = '\0';  // Separar file y tag
-                        char *file_name = file;
-                        char *tag_name = colon + 1;
-                        
-                        if (!storage_delete_tag(storage_ctx, file_name, tag_name, query_id)) {
-                            log_error(STORAGE_LOG, "Error en storage_delete_tag para %s:%s", file_name, tag_name);
-                        }
-                        *colon = ':';  // Restaurar el string original
+                if (op == OP_STORAGE_COMMIT) {
+                    log_info(STORAGE_LOG, "##%u - Commit de File:Tag %s:%s", query_id, file, tag);
+                    if (storage_commit_tag(storage_ctx, file, tag, query_id)) {
+                        send(fd, (uint8_t[]){ST_OK}, 1, 0);
                     } else {
-                        log_error(STORAGE_LOG, "Formato inválido en DELETE: %s. Esperado FILE:TAG", file);
-                    }
-                    send(fd, (uint8_t[]){ST_OK}, 1, 0);
-                } else if (op == OP_STORAGE_COMMIT) {
-                    // COMMIT requiere file:tag
-                    if (tag) {
-                        log_info(STORAGE_LOG, "##%u - Commit de File:Tag %s:%s", query_id, file, tag);
-                        if (storage_commit_tag(storage_ctx, file, tag, query_id)) {
-                            send(fd, (uint8_t[]){ST_OK}, 1, 0);
-                        } else {
-                            send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
-                        }
-                        free(tag);
-                    } else {
-                        log_error(STORAGE_LOG, "COMMIT requiere tag");
                         send(fd, (uint8_t[]){ST_ERROR}, 1, 0);
                     }
-                } else if (op == OP_STORAGE_FLUSH) {
-                    // FLUSH puede ser global o específico
+                    free(tag);
+                } else { // FLUSH
                     log_info(STORAGE_LOG, "##%u - FLUSH '%s%s%s'", query_id, file, tag ? ":" : "", tag ? tag : "");
                     if (storage_flush_tag(storage_ctx, file, tag)) {
                         send(fd, (uint8_t[]){ST_OK}, 1, 0);
@@ -512,9 +533,10 @@ static void *worker_thread(void *arg)
                     }
                     if (tag) free(tag);
                 }
-                
+
                 free(file);
             }
+
     }
 
     shutdown(fd, SHUT_WR);
