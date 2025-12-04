@@ -72,17 +72,23 @@ case $opcion in
     3)
         # Multi-VM
         echo ""
-        echo -e "${YELLOW}Configuración Multi-VM:${NC}"
-        read -p "IP del Master (ej: 192.168.1.101): " IP_MASTER
+        echo -e "${YELLOW}Configuración Multi-VM (máquinas separadas):${NC}"
+        echo ""
+        read -p "IP del Master: " IP_MASTER
         read -p "Puerto del Master [9001]: " PUERTO_MASTER
         PUERTO_MASTER=${PUERTO_MASTER:-9001}
         
-        read -p "IP del Storage (ej: 192.168.1.102): " IP_STORAGE
+        read -p "IP del Storage: " IP_STORAGE
         read -p "Puerto del Storage [9002]: " PUERTO_STORAGE
         PUERTO_STORAGE=${PUERTO_STORAGE:-9002}
         
-        read -p "IP donde escucha este módulo: " IP_ESCUCHA
-        echo -e "${GREEN}✓ Configuración aplicada${NC}"
+        # Para Master y Storage, detectar IP automáticamente
+        IP_ESCUCHA=$(hostname -I | awk '{print $1}')
+        
+        echo ""
+        echo -e "${GREEN}✓ Master: $IP_MASTER:$PUERTO_MASTER${NC}"
+        echo -e "${GREEN}✓ Storage: $IP_STORAGE:$PUERTO_STORAGE${NC}"
+        echo -e "${GREEN}✓ Master/Storage escucharán en: $IP_ESCUCHA${NC}"
         ;;
     
     4)
