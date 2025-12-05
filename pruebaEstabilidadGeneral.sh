@@ -54,7 +54,7 @@ do
     fi
     
     # Lanzar 25 instancias
-    for i in $(seq 1 25)
+    for i in $(seq 1 10)
     do
         ./bin/query_control "$CONFIG_FILE" "$aging" "$PRIORIDAD" \
             > "$LOG_DIR/${aging}_${i}.log" 2>&1 &

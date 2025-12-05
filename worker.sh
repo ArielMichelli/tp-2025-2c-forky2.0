@@ -12,8 +12,8 @@ CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
 # Parámetros por defecto para Worker
-CONFIG_FILE="worker.config"
-WORKER_ID="001 (ID por defecto)"
+CONFIG_FILE="Worker.config"
+WORKER_ID="1 (ID por defecto)"
 
 # Directorio del módulo Worker
 WORKER_DIR="/home/utnso/tp-2025-2c-Forky-2.0/worker"
