@@ -974,7 +974,8 @@ else if (peek_res > 0 && op_peek == OP_WORKER_EVICT_ACK)
             //AGREGUE
         }
 
-        // usleep(200000); // 200ms para no saturar CPU
+        // TOBI, ESTA LINEA METE CPU 100%, HACER SLEEP
+        usleep(200000); // 200ms para no saturar CPU
     }
 
     // ===== MANEJO DE DESCONEXIÓN =====
