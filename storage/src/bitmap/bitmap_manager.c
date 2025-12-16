@@ -196,7 +196,7 @@ int reservar_bloque_libre(t_bitmap_manager* manager, uint32_t query_id) {
     }
 
     // Log obligatorio
-    log_info(manager->logger, "##%u - Bloque Físico Reservado - Número de Bloque: %d", query_id, bloque_libre);
+    log_info(manager->logger, "\x1b[32m##%u - Bloque Físico Reservado - Número de Bloque: %d\x1b[0m", query_id, bloque_libre);
     return bloque_libre;
 }
 
@@ -232,7 +232,7 @@ bool liberar_bloque(t_bitmap_manager* manager, uint32_t numero, uint32_t query_i
     }
     
     // Log obligatorio
-    log_info(manager->logger, "##%u - Bloque Físico Liberado - Número de Bloque: %u", query_id, numero);
+    log_info(manager->logger, "\x1b[32m##%u - Bloque Físico Liberado - Número de Bloque: %u\x1b[0m", query_id, numero);
     return true;
 }
 

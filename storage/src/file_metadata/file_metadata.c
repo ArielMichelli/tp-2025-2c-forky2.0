@@ -218,7 +218,7 @@ bool create_logical_block_link(const char* punto_montaje, const char* file_name,
     }
     
     // Log obligatorio con id query
-    log_info(logger, "##%u - %s:%s Se agregó el hard link del bloque lógico %u al bloque físico %u", query_id, file_name, tag_name, logical_block_num, physical_block_num);
+    log_info(logger, "\x1b[32m##%u - %s:%s Se agregó el hard link del bloque lógico %u al bloque físico %u\x1b[0m", query_id, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 
@@ -244,7 +244,7 @@ bool remove_logical_block_link(const char* punto_montaje, const char* file_name,
     }
     
     // Log obligatorio con bloque físico
-    log_info(logger, "##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u", query_id, file_name, tag_name, logical_block_num, physical_block_num);
+    log_info(logger, "\x1b[32m##%u - %s:%s Se eliminó el hard link del bloque lógico %u al bloque físico %u\x1b[0m", query_id, file_name, tag_name, logical_block_num, physical_block_num);
     return true;
 }
 

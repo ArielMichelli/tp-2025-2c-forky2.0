@@ -84,8 +84,8 @@ bool storage_create_file(t_storage_context* ctx, const char* file_name, const ch
     }
     
     // Logs obligatorios
-    log_info(ctx->logger, "##%u - File Creado %s:%s", query_id, file_name, tag_name);
-    log_info(ctx->logger, "##%u - Tag creado %s:%s", query_id, file_name, tag_name);
+    log_info(ctx->logger, "\x1b[32m##%u - File Creado %s:%s\x1b[0m", query_id, file_name, tag_name);
+    log_info(ctx->logger, "\x1b[33m##%u - Tag creado %s:%s\x1b[0m", query_id, file_name, tag_name);
 
     return true;
 }
@@ -198,7 +198,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
     write_metadata(metadata, ctx->logger);
     
     // Log obligatorio  
-    log_info(ctx->logger, "##%u - File Truncado %s:%s - Tamaño: %u", query_id, file_name, tag_name, new_size);
+    log_info(ctx->logger, "\x1b[32m##%u - File Truncado %s:%s - Tamaño: %u\x1b[0m", query_id, file_name, tag_name, new_size);
 
     // Rebuild bitmap para reflejar uso real
     char physical_dir[512];
@@ -338,7 +338,7 @@ bool storage_tag_file(t_storage_context* ctx, const char* file_origen,const char
     }
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Tag creado %s:%s", query_id, file_destino, tag_destino);
+    log_info(ctx->logger, "\x1b[33m##%u - Tag creado %s:%s\x1b[0m", query_id, file_destino, tag_destino);
 
     // Rebuild bitmap tras duplicar hardlinks
     char physical_dir[512];
@@ -408,7 +408,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
         if (existing_block >= 0 && (uint32_t)existing_block != current_physical_block) {
             // Deduplicación: reapuntar al bloque existente
             // Log obligatorio de deduplicación
-            log_info(ctx->logger, "##%u - %s:%s Bloque Lógico %d se reasigna de %u a %u", query_id, file_name, tag_name, i, current_physical_block, existing_block);
+            log_info(ctx->logger, "\x1b[32m##%u - %s:%s Bloque Lógico %d se reasigna de %u a %u\x1b[0m", query_id, file_name, tag_name, i, current_physical_block, existing_block);
             
             bloques_deduplicados++;
 
@@ -715,7 +715,7 @@ bool storage_read_block(t_storage_context* ctx, const char* file_name, const cha
     fclose(f);
     
     // Log obligatorio
-    log_info(ctx->logger, "\x1b[32m##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u\x1b[0m", query_id, file_name, tag_name, logical_block_num);
+    log_info(ctx->logger, "\x1b[36m##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u\x1b[0m", query_id, file_name, tag_name, logical_block_num);
     
     file_metadata_destroy(metadata);
     return true;
@@ -803,7 +803,7 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
     bitmap_rebuild_from_physical_blocks(ctx->bitmap, physical_dir);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Tag Eliminado %s:%s", query_id, file_name, tag_name);
+    log_info(ctx->logger, "\x1b[32m##%u - Tag Eliminado %s:%s\x1b[0m", query_id, file_name, tag_name);
 
     // UNLOCK FILE:TAG al final
     unlock_file_tag(file_name, tag_name);
