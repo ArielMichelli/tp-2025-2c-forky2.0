@@ -49,44 +49,66 @@ int execute_write(const char *instruccion, t_log *logger, int storage_fd, uint32
     log_info(logger, "[WRITE] Iniciando escritura — File=%s Tag=%s DirBase=%u Tamaño=%u", file, tag, dir_base, len);
 
     // Escritura en memoria interna
-    uint32_t pagina = dir_base / memoria_worker->tamanio_pagina;
-    uint32_t offset = dir_base % memoria_worker->tamanio_pagina;
+    uint32_t pagina_inicial = dir_base / memoria_worker->tamanio_pagina;
+    uint32_t offset_inicial = dir_base % memoria_worker->tamanio_pagina;
 
-    log_info(logger, "[WRITE] Resolviendo página=%u offset=%u", pagina, offset);
+    log_info(logger, "[WRITE] Resolviendo página=%u offset=%u", pagina_inicial, offset_inicial);
 
-    int resultado = memoria_escribir_pagina(file_tag_original, pagina, offset, contenido, len);
+    // Manejar escrituras que cruzan límites de página
+    uint32_t bytes_escritos = 0;
+    uint32_t pagina_actual = pagina_inicial;
+    uint32_t offset_actual = offset_inicial;
 
-    if (resultado < 0)
-    {
-        log_error(logger, "[WRITE] Falló escritura — File=%s Tag=%s DirBase=%u", file, tag, dir_base);
-        return -1;
-    }
+    while (bytes_escritos < len) {
+        // Calcular cuántos bytes escribir en la página actual
+        uint32_t espacio_disponible = memoria_worker->tamanio_pagina - offset_actual;
+        uint32_t bytes_a_escribir = (len - bytes_escritos) < espacio_disponible ? 
+                                    (len - bytes_escritos) : espacio_disponible;
 
-    // Persistir página modificada al Storage
+        log_debug(logger, "[WRITE] Escribiendo %u bytes en página %u offset %u", 
+                  bytes_a_escribir, pagina_actual, offset_actual);
 
-    // Obtener datos completos de la página desde memoria
-    void* datos_pagina = malloc(memoria_worker->tamanio_pagina);
-    if (!datos_pagina) {
-        log_error(logger, "[WRITE] Error asignando memoria para enviar página");
-        return -1;
-    }
+        // Escribir en la página actual
+        int resultado = memoria_escribir_pagina(file_tag_original, pagina_actual, offset_actual, 
+                                               contenido + bytes_escritos, bytes_a_escribir);
 
-    // Leer la página completa desde memoria del Worker
-    if (memoria_leer_pagina(file_tag_original, pagina, 0, datos_pagina, memoria_worker->tamanio_pagina) != 0) {
-        log_error(logger, "[WRITE] Error leyendo página %u para envío", pagina);
+        if (resultado < 0) {
+            log_error(logger, "[WRITE] Falló escritura en página %u — File=%s Tag=%s", 
+                      pagina_actual, file, tag);
+            return -1;
+        }
+
+        // Persistir página modificada al Storage
+        void* datos_pagina = malloc(memoria_worker->tamanio_pagina);
+        if (!datos_pagina) {
+            log_error(logger, "[WRITE] Error asignando memoria para enviar página %u", pagina_actual);
+            return -1;
+        }
+
+        // Leer la página completa desde memoria del Worker
+        if (memoria_leer_pagina(file_tag_original, pagina_actual, 0, datos_pagina, memoria_worker->tamanio_pagina) != 0) {
+            log_error(logger, "[WRITE] Error leyendo página %u para envío", pagina_actual);
+            free(datos_pagina);
+            return -1;
+        }
+
+        // Enviar página completa al Storage
+        if (enviar_pagina_storage(storage_fd, file_tag_original, pagina_actual, datos_pagina, logger, query_id) != 0) {
+            log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando página %u al Storage", pagina_actual);
+            free(datos_pagina);
+            return -1;
+        }
+
         free(datos_pagina);
-        return -1;
+
+        // Avanzar a la siguiente página
+        bytes_escritos += bytes_a_escribir;
+        pagina_actual++;
+        offset_actual = 0;  // Las páginas siguientes siempre empiezan desde offset 0
     }
 
-    // Enviar página completa al Storage
-    if (enviar_pagina_storage(storage_fd, file_tag_original, pagina, datos_pagina, logger, query_id) != 0) {
-        log_error(logger, "[WRITE] [WORKER → STORAGE] Error enviando página %u al Storage", pagina);
-        free(datos_pagina);
-        return -1;
-    }
-
-    free(datos_pagina);
-    log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos y persistidos", len);
+    log_info(logger, "[WRITE] Escritura completada correctamente — %u bytes escritos en %u página(s)", 
+             len, (pagina_actual - pagina_inicial));
     return 0;  // Éxito
 }
 

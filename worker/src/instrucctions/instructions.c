@@ -34,7 +34,7 @@ int ejecutar_tarea(uint32_t query_id, char *path, uint32_t *pc,
         if (chequear_desalojo_master(master_fd, query_id, *pc, logger) > 0)
         {
             flush_all_modified_pages(logger, storage_fd);
-            log_info(logger, "\x1b[35m## Query <%u>: Desalojada por pedido del Master\x1b[0m", query_id);
+            log_info(logger, "\x1b[1;32m## Query <%u>: Desalojada por pedido del Master\x1b[0m", query_id);
             resultado = 1; // Desalojada
             break;
         }

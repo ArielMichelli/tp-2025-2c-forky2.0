@@ -24,9 +24,9 @@ int execute_flush(const char *instruccion, t_log *logger, int storage_fd, uint32
     t_list* paginas_modificadas = memoria_get_paginas_modificadas(file_tag);
     
     if (list_is_empty(paginas_modificadas)) {
-        log_info(logger, "[FLUSH] No hay páginas modificadas para %s", file_tag);
+        log_info(logger, "[FLUSH] No hay páginas modificadas para %s - Todo sincronizado", file_tag);
         list_destroy(paginas_modificadas);
-        return -1;
+        return 0;  // No es error, simplemente no había nada que persistir
     }
     
     int paginas_escritas = 0;
@@ -118,6 +118,21 @@ int execute_flush(const char *instruccion, t_log *logger, int storage_fd, uint32
     } else {
         log_info(logger, "[FLUSH] %s: %d páginas persistidas exitosamente en Storage", 
                  file_tag, paginas_escritas);
+        
+        // Log en turquesa del estado de todos los marcos después del FLUSH
+        log_info(logger, "\x1b[36m## Query <%u>: Estado de Memoria después de FLUSH:\x1b[0m", query_id);
+        for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+            t_pagina* pagina_marco = memoria_worker->marco_a_pagina[i];
+            if (pagina_marco && pagina_marco->presente) {
+                log_info(logger, "\x1b[36m   Marco %u: Página %u - Bit de Uso: %d - Bit Modificado: %d\x1b[0m",
+                         i, pagina_marco->numero_pagina, 
+                         pagina_marco->uso ? 1 : 0, 
+                         pagina_marco->modificada ? 1 : 0);
+            } else {
+                log_info(logger, "\x1b[36m   Marco %u: [LIBRE]\x1b[0m", i);
+            }
+        }
+        
         return 0;
     }
 }

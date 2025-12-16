@@ -76,6 +76,9 @@ t_hash_index* hash_index_init(const char* punto_montaje, t_log* logger) {
     
     fclose(f);
     
+    // Inicializar mutex para sincronización
+    pthread_mutex_init(&index->mtx, NULL);
+   
     log_info(logger, "Hash index inicializado: %d entradas cargadas", entries_loaded);
     
     return index;
@@ -93,6 +96,9 @@ void hash_index_destroy(t_hash_index* index) {
     // Sincronizar antes de destruir
     hash_index_sync_to_disk(index);
     
+    // Destruir mutex
+    pthread_mutex_destroy(&index->mtx);
+   
     // Liberar valores del diccionario
     dictionary_destroy_and_destroy_elements(index->hash_to_block, free_value_helper);
     

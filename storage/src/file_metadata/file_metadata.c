@@ -5,7 +5,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <errno.h>
+#include <pthread.h>
 #include <commons/string.h>
+
+// Gestor global de locks FILE:TAG (diccionario de mutexes)
+static t_dictionary* file_tag_locks = NULL;
+static pthread_mutex_t lock_manager_mtx = PTHREAD_MUTEX_INITIALIZER;
 
 // Función auxiliar para crear directorio si no existe
 static bool ensure_directory(const char* path, t_log* logger) {
@@ -259,4 +264,77 @@ bool tag_exists(const char* punto_montaje, const char* file_name, const char* ta
     
     struct stat st;
     return (stat(tag_path, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+// Inicializa el gestor global de locks FILE:TAG
+void file_tag_lock_manager_init(void) {
+    pthread_mutex_lock(&lock_manager_mtx);
+    if (!file_tag_locks) {
+        file_tag_locks = dictionary_create();
+    }
+    pthread_mutex_unlock(&lock_manager_mtx);
+}
+
+// Destruye el gestor global de locks FILE:TAG
+void file_tag_lock_manager_destroy(void) {
+    pthread_mutex_lock(&lock_manager_mtx);
+    if (file_tag_locks) {
+        // Liberar todos los mutexes del diccionario
+        t_list* keys = dictionary_keys(file_tag_locks);
+        for (int i = 0; i < list_size(keys); i++) {
+            char* key = list_get(keys, i);
+            pthread_mutex_t* mtx = (pthread_mutex_t*)dictionary_remove(file_tag_locks, key);
+            if (mtx) {
+                pthread_mutex_destroy(mtx);
+                free(mtx);
+            }
+        }
+        list_destroy(keys);
+        dictionary_destroy(file_tag_locks);
+        file_tag_locks = NULL;
+    }
+    pthread_mutex_unlock(&lock_manager_mtx);
+}
+
+// Adquiere el lock para un FILE:TAG (crea el mutex si no existe)
+void lock_file_tag(const char* file_name, const char* tag_name) {
+    // Construir clave único: "file:tag"
+    char key[512];
+    snprintf(key, sizeof(key), "%s:%s", file_name, tag_name);
+    
+    // Proteger acceso al diccionario
+    pthread_mutex_lock(&lock_manager_mtx);
+    
+    // Si no existe, crear el mutex
+    if (!dictionary_has_key(file_tag_locks, key)) {
+        pthread_mutex_t* mtx = malloc(sizeof(pthread_mutex_t));
+        pthread_mutex_init(mtx, NULL);
+        dictionary_put(file_tag_locks, key, mtx);
+    }
+    
+    // Obtener el mutex
+    pthread_mutex_t* mtx = (pthread_mutex_t*)dictionary_get(file_tag_locks, key);
+    pthread_mutex_unlock(&lock_manager_mtx);
+    
+    // Bloquear el mutex del FILE:TAG
+    pthread_mutex_lock(mtx);
+}
+
+// Libera el lock para un FILE:TAG
+void unlock_file_tag(const char* file_name, const char* tag_name) {
+    // Construir clave único
+    char key[512];
+    snprintf(key, sizeof(key), "%s:%s", file_name, tag_name);
+    
+    // Proteger acceso al diccionario
+    pthread_mutex_lock(&lock_manager_mtx);
+    
+    if (dictionary_has_key(file_tag_locks, key)) {
+        pthread_mutex_t* mtx = (pthread_mutex_t*)dictionary_get(file_tag_locks, key);
+        pthread_mutex_unlock(&lock_manager_mtx);
+        // Desbloquear
+        pthread_mutex_unlock(mtx);
+    } else {
+        pthread_mutex_unlock(&lock_manager_mtx);
+    }
 }

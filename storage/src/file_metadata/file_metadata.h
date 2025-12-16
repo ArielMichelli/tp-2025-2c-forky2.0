@@ -3,9 +3,11 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <pthread.h>
 #include <commons/log.h>
 #include <commons/config.h>
 #include <commons/collections/list.h>
+#include <commons/collections/dictionary.h>
 
 // Estados posibles de un File:Tag
 typedef enum {
@@ -124,5 +126,33 @@ bool file_exists(const char* punto_montaje, const char* file_name);
  * @return true si existe, false en caso contrario
  */
 bool tag_exists(const char* punto_montaje, const char* file_name, const char* tag_name);
+
+/**
+ * Inicializa el gestor global de locks FILE:TAG (singleton).
+ * Debe llamarse una sola vez al arrancar Storage.
+ */
+void file_tag_lock_manager_init(void);
+
+/**
+ * Destruye el gestor global de locks FILE:TAG.
+ * Debe llamarse al apagar Storage.
+ */
+void file_tag_lock_manager_destroy(void);
+
+/**
+ * Adquiere el lock para un FILE:TAG específico (blocking).
+ * 
+ * @param file_name Nombre del File
+ * @param tag_name Nombre del Tag
+ */
+void lock_file_tag(const char* file_name, const char* tag_name);
+
+/**
+ * Libera el lock para un FILE:TAG específico.
+ * 
+ * @param file_name Nombre del File
+ * @param tag_name Nombre del Tag
+ */
+void unlock_file_tag(const char* file_name, const char* tag_name);
 
 #endif // FILE_METADATA_H

@@ -14,6 +14,7 @@
 t_memoria_interna *memoria_worker = NULL;
 uint32_t current_query_id = 0;  // ID de la query actualmente en ejecución
 static char ultimo_error_storage[512] = {0};  // Último error reportado por Storage
+static uint64_t contador_accesos = 0;  // Contador para LRU con mayor precisión que time()
 
 // ========================================
 // FUNCIONES AUXILIARES PRIVADAS
@@ -163,6 +164,13 @@ void memoria_destruir_tabla_paginas(t_tabla_paginas* tabla) {
 int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, void* buffer, uint32_t tamanio) {
     if (!memoria_worker || !file_tag || !buffer) return -1;
 
+    // Validar que la lectura no exceda el límite de la página
+    if (offset + tamanio > memoria_worker->tamanio_pagina) {
+        log_error(logger, "[MEMORIA] Error: Intento de leer fuera de límites de página %u (offset=%u tamanio=%u tamanio_pagina=%u)", 
+                  numero_pagina, offset, tamanio, memoria_worker->tamanio_pagina);
+        return -1;
+    }
+
     // Ante lecturas y escrituras hay que simular retardo..
     _simular_retardo_memoria();
     // Evita la condicion de carrera en caso de que varias queries accedan a memoria simultaneamente
@@ -194,7 +202,7 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
         char *tag = strtok(NULL, ":");
         
         if (file && tag) {
-            log_info(logger, "\x1b[35m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
+            log_info(logger, "\x1b[32m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
                      current_query_id, file, tag, numero_pagina);
         }
         
@@ -209,14 +217,13 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
     ultimo_error_storage[0] = '\0';
     
     pagina->uso = true;
-    pagina->ultimo_acceso = time(NULL);
+    pagina->ultimo_acceso = ++contador_accesos;  // Contador incremental para LRU preciso
     
     void* direccion = (char*)memoria_worker->memoria_base + (pagina->marco * memoria_worker->tamanio_pagina) + offset;
     memcpy(buffer, direccion, tamanio);
     
     // Log obligatorio de lectura
     char valor_ascii[64] = "";
-    char valor_hex[128] = "";
     
     // Construir versión ASCII
     uint32_t limite_ascii = (tamanio > 32 ? 32 : tamanio);
@@ -230,18 +237,13 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
     }
     if (tamanio > 32) strcat(valor_ascii, "...");
     
-    // Construir versión hexadecimal
-    snprintf(valor_hex, sizeof(valor_hex), "0x");
-    for (uint32_t i = 0; i < (tamanio > 16 ? 16 : tamanio); i++) {
-        char byte[4];
-        snprintf(byte, sizeof(byte), "%02X", ((unsigned char*)buffer)[i]);
-        strcat(valor_hex, byte);
-    }
-    if (tamanio > 16) strcat(valor_hex, "...");
-    
     uint32_t dir_fisica = pagina->marco * memoria_worker->tamanio_pagina + offset;
-    log_info(logger, "\x1b[35m## Query <%u>: Acción: LEER - Dirección Física: <%u> - Valor: \"%s\" (%s)\x1b[0m", 
-             current_query_id, dir_fisica, valor_ascii, valor_hex);
+    log_info(logger, "\x1b[32m## Query <%u>: Acción: LEER - Dirección Física: <%u> - Valor: \"%s\"\x1b[0m", 
+             current_query_id, dir_fisica, valor_ascii);
+    
+    // Log de estado de bits después de lectura
+    log_info(logger, "\x1b[36m## Query <%u>: Estado Página %u - Bit de Uso: %d - Bit Modificado: %d\x1b[0m",
+             current_query_id, numero_pagina, pagina->uso ? 1 : 0, pagina->modificada ? 1 : 0);
     
     pthread_mutex_unlock(&memoria_worker->mutex_memoria);
     return 0;
@@ -249,6 +251,13 @@ int memoria_leer_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t o
 
 int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32_t offset, const void* datos, uint32_t tamanio) {
     if (!memoria_worker || !file_tag || !datos) return -1;
+    
+    // Validar que la escritura no exceda el límite de la página
+    if (offset + tamanio > memoria_worker->tamanio_pagina) {
+        log_error(logger, "[MEMORIA] Error: Intento de escribir fuera de límites de página %u (offset=%u tamanio=%u tamanio_pagina=%u)", 
+                  numero_pagina, offset, tamanio, memoria_worker->tamanio_pagina);
+        return -1;
+    }
     
     _simular_retardo_memoria();
     
@@ -286,7 +295,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
         char *tag = strtok(NULL, ":");
         
         if (file && tag) {
-            log_info(logger, "\x1b[35m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
+            log_info(logger, "\x1b[32m## Query <%u>: - Memoria Miss - File: %s - Tag: %s - Pagina: %u\x1b[0m",
                      current_query_id, file, tag, numero_pagina);
         }
         
@@ -302,7 +311,7 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
     
     pagina->uso = true;
     pagina->modificada = true;
-    pagina->ultimo_acceso = time(NULL);
+    pagina->ultimo_acceso = ++contador_accesos;  // Contador incremental para LRU preciso
     
     // Calcular dirección física y escribir datos
     // Dirección física = base_memoria + (marco × tam_página) + offset
@@ -311,7 +320,6 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
     
     // Log obligatorio de escritura
     char valor_ascii[64] = "";
-    char valor_hex[128] = "";
     
     // Construir versión ASCII
     uint32_t limite_ascii = (tamanio > 32 ? 32 : tamanio);
@@ -325,18 +333,13 @@ int memoria_escribir_pagina(const char* file_tag, uint32_t numero_pagina, uint32
     }
     if (tamanio > 32) strcat(valor_ascii, "...");
     
-    // Construir versión hexadecimal
-    snprintf(valor_hex, sizeof(valor_hex), "0x");
-    for (uint32_t i = 0; i < (tamanio > 16 ? 16 : tamanio); i++) {
-        char byte[4];
-        snprintf(byte, sizeof(byte), "%02X", ((unsigned char*)datos)[i]);
-        strcat(valor_hex, byte);
-    }
-    if (tamanio > 16) strcat(valor_hex, "...");
-    
     uint32_t dir_fisica = pagina->marco * memoria_worker->tamanio_pagina + offset;
-    log_info(logger, "\x1b[35m## Query <%u>: Acción: ESCRIBIR - Dirección Física: <%u> - Valor: \"%s\" (%s)\x1b[0m",
-             current_query_id, dir_fisica, valor_ascii, valor_hex);
+    log_info(logger, "\x1b[32m## Query <%u>: Acción: ESCRIBIR - Dirección Física: <%u> - Valor: \"%s\"\x1b[0m",
+             current_query_id, dir_fisica, valor_ascii);
+    
+    // Log de estado de bits después de escritura
+    log_info(logger, "\x1b[36m## Query <%u>: Estado Página %u - Bit de Uso: %d - Bit Modificado: %d\x1b[0m",
+             current_query_id, numero_pagina, pagina->uso ? 1 : 0, pagina->modificada ? 1 : 0);
     
     pthread_mutex_unlock(&memoria_worker->mutex_memoria);
     return 0;
@@ -371,7 +374,7 @@ t_pagina* memoria_crear_pagina(uint32_t numero_pagina, const char* file_tag) {
     pagina->modificada = false;
     pagina->uso = false;
     pagina->file_tag = strdup(file_tag);
-    pagina->ultimo_acceso = time(NULL);
+    pagina->ultimo_acceso = 0;  // Se actualizará cuando sea cargada o accedida
     
     if (!pagina->file_tag) {
         free(pagina);
@@ -406,7 +409,7 @@ int memoria_cargar_pagina(t_pagina* pagina) {
     
     pagina->marco = marco;
     pagina->presente = true;
-    pagina->ultimo_acceso = time(NULL);
+    pagina->ultimo_acceso = ++contador_accesos;  // Contador incremental para LRU preciso
     
     // Extraer File y Tag del file_tag (formato: "FILE:TAG")
     char file_copy[256];
@@ -418,9 +421,9 @@ int memoria_cargar_pagina(t_pagina* pagina) {
     
     // Logs obligatorios de asignación de marco y memoria add
     if (file && tag) {
-        log_info(logger, "\x1b[35m## Query <%u>: Se asigna el Marco: %u a la Página: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
+        log_info(logger, "\x1b[33m## Query <%u>: Se asigna el Marco: %u a la Página: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
                  current_query_id, marco, pagina->numero_pagina, file, tag);
-        log_info(logger, "\x1b[35m## Query <%u>: - Memoria Add - File: %s - Tag: %s - Pagina: %u - Marco: %u\x1b[0m",
+        log_info(logger, "\x1b[32m## Query <%u>: - Memoria Add - File: %s - Tag: %s - Pagina: %u - Marco: %u\x1b[0m",
                  current_query_id, file, tag, pagina->numero_pagina, marco);
     }
     
@@ -531,7 +534,7 @@ int memoria_descargar_pagina(t_pagina* pagina) {
     
     // Log obligatorio de liberación de marco
     if (file && tag) {
-        log_info(logger, "\x1b[35m## Query <%u>: Se libera el Marco: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
+        log_info(logger, "\x1b[32m## Query <%u>: Se libera el Marco: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
                  current_query_id, marco, file, tag);
     }
     
@@ -548,7 +551,7 @@ t_pagina* memoria_seleccionar_victima_lru(void) {
     if (!memoria_worker) return NULL;
     
     t_pagina* victima = NULL;
-    time_t tiempo_mas_antiguo = LONG_MAX;  // Buscar el mínimo (más antiguo)
+    uint64_t tiempo_mas_antiguo = UINT64_MAX;  // Buscar el mínimo (contador más bajo = más antiguo)
     
     for (int i = 0; i < list_size(memoria_worker->tablas_paginas); i++) {
         t_tabla_paginas* tabla = list_get(memoria_worker->tablas_paginas, i);
@@ -566,65 +569,79 @@ t_pagina* memoria_seleccionar_victima_lru(void) {
 
 // ALGORITMO DE REEMPLAZO CLOCK-M
 // Implementación del algoritmo CLOCK modificado (CLOCK-M)
-// Basado en la teoría vista en Clases
+// Usa 4 pasadas fijas para garantizar terminación determinista:
+//   Pasada 1: Buscar (U=0, M=0) sin modificar bits
+//   Pasada 2: Buscar (U=0, M=1) limpiando U=1 → U=0 secuencialmente
+//   Pasada 3: Buscar (U=0, M=0) - ahora debe existir si hay páginas limpias
+//   Pasada 4: Buscar (U=0, M=1) - fallback garantizado si todas tienen M=1
+// Esta implementación es más robusta que el ciclo infinito porque:
+//   - Tiempo de ejecución acotado y predecible (máximo 4 vueltas)
+//   - No puede entrar en loops problemáticos por condiciones de carrera
+//   - Más fácil de debuggear y testear
+//   - Falla rápido si hay bugs (return NULL después de 4 pasadas)
 t_pagina* memoria_seleccionar_victima_clock_m(void) {
     if (!memoria_worker) return NULL;
     
-    uint32_t inicial = memoria_worker->clock_pointer;
-    uint32_t vueltas = 0;
-    
-    // CLOCK-M según teoría vista en Clases:
-    // 1ª vuelta: Buscar (U=0, M=0) SIN modificar U
-    // 2ª vuelta: Buscar (U=0, M=1) limpiando U de páginas (U=1)
-    // 3ª vuelta: Repetir desde el inicio ( hasta encontrar: (U=0, M=0) o (U=0, M=1))
-    
-    while (vueltas < 3) {
+    // Primera pasada: buscar (U=0, M=0) sin tocar bits
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
         t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
         
         if (pagina_actual && pagina_actual->presente) {
-            // Primera vuelta: Buscar (U=0, M=0) sin tocar el bit de Uso
-            if (vueltas == 0) {
-                if (!pagina_actual->uso && !pagina_actual->modificada) {
-                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-                    return pagina_actual;
-                }
-                // No modificar U en primera vuelta, solo avanza
-            }
-            // Segunda vuelta: Buscar (U=0, M=1) y limpiar U de (U=1)
-            else if (vueltas == 1) {
-                if (!pagina_actual->uso && pagina_actual->modificada) {
-                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-                    return pagina_actual;
-                }
-                // Limpiar U de páginas con U=1
-                if (pagina_actual->uso) {
-                    pagina_actual->uso = false;
-                }
-            }
-            // Tercera vuelta: Tomar cualquier (U=0) que ahora debe existir
-            else {
-                if (!pagina_actual->uso) {
-                    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-                    return pagina_actual;
-                }
+            if (!pagina_actual->uso && !pagina_actual->modificada) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
             }
         }
         
-        // Avanzar puntero
         memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
-        
-        // Detectar vuelta completa
-        if (memoria_worker->clock_pointer == inicial) {
-            vueltas++;
-        }
     }
     
-    // Fallback: Si después de 3 vueltas no encontró nada, retornar la actual
-    // (esto solo ocurriría si todos los marcos están vacíos)
-    t_pagina* victima = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
-    memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+    // Segunda pasada: buscar (U=0, M=1) Y limpiar U=1 → U=0 secuencialmente
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+        t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
+        
+        if (pagina_actual && pagina_actual->presente) {
+            if (!pagina_actual->uso && pagina_actual->modificada) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
+            }
+            if (pagina_actual->uso) {
+                pagina_actual->uso = false;
+            }
+        }
+        
+        memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+    }
     
-    return victima;
+    // Tercera pasada: buscar (U=0, M=0) - ahora debe existir si hay páginas con M=0
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+        t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
+        
+        if (pagina_actual && pagina_actual->presente) {
+            if (!pagina_actual->uso && !pagina_actual->modificada) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
+            }
+        }
+        
+        memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+    }
+    
+    // Cuarta pasada: buscar (U=0, M=1) - debe existir porque todas tienen U=0 ahora
+    for (uint32_t i = 0; i < memoria_worker->total_marcos; i++) {
+        t_pagina* pagina_actual = memoria_worker->marco_a_pagina[memoria_worker->clock_pointer];
+        
+        if (pagina_actual && pagina_actual->presente) {
+            if (!pagina_actual->uso && pagina_actual->modificada) {
+                memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+                return pagina_actual;
+            }
+        }
+        
+        memoria_worker->clock_pointer = (memoria_worker->clock_pointer + 1) % memoria_worker->total_marcos;
+    }
+    
+    return NULL;
 }
 
 int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
@@ -702,7 +719,7 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     victima->marco = 0;
     
     // Log obligatorio de reemplazo
-    log_info(logger, "\x1b[35m## Query <%u>: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
+    log_info(logger, "\x1b[32m## Query <%u>: Se reemplaza la página %s/%u por la %s/%u\x1b[0m", 
              current_query_id, 
              victima->file_tag, victima->numero_pagina,
              nueva_pagina->file_tag, nueva_pagina->numero_pagina);
@@ -710,7 +727,22 @@ int memoria_reemplazar_pagina(t_pagina* nueva_pagina) {
     memoria_worker->marco_a_pagina[marco_victima] = nueva_pagina;
     nueva_pagina->marco = marco_victima;
     nueva_pagina->presente = true;
-    nueva_pagina->ultimo_acceso = time(NULL);
+    nueva_pagina->ultimo_acceso = ++contador_accesos;  // Contador incremental para LRU preciso
+    
+    // Log obligatorio de asignación de marco después del reemplazo
+    char file_copy_reemplazo[256];
+    strncpy(file_copy_reemplazo, nueva_pagina->file_tag, sizeof(file_copy_reemplazo) - 1);
+    file_copy_reemplazo[sizeof(file_copy_reemplazo) - 1] = '\0';
+    
+    char *file_reemplazo = strtok(file_copy_reemplazo, ":");
+    char *tag_reemplazo = strtok(NULL, ":");
+    
+    if (file_reemplazo && tag_reemplazo) {
+        log_info(logger, "\x1b[33m## Query <%u>: Se asigna el Marco: %u a la Página: %u perteneciente al - File: %s - Tag: %s\x1b[0m", 
+                 current_query_id, marco_victima, nueva_pagina->numero_pagina, file_reemplazo, tag_reemplazo);
+        log_info(logger, "\x1b[32m## Query <%u>: - Memoria Add - File: %s - Tag: %s - Pagina: %u - Marco: %u\x1b[0m",
+                 current_query_id, file_reemplazo, tag_reemplazo, nueva_pagina->numero_pagina, marco_victima);
+    }
     
     // Cargar nueva página desde Storage
     void* direccion = (char*)memoria_worker->memoria_base + (marco_victima * memoria_worker->tamanio_pagina);

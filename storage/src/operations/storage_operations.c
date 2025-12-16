@@ -23,6 +23,9 @@ t_storage_context* storage_context_init(const char* punto_montaje, uint32_t bloc
     ctx->block_size = block_size;
     ctx->num_blocks = num_blocks;
     ctx->logger = logger;
+
+    // Inicializar gestor global de locks FILE:TAG
+    file_tag_lock_manager_init();
     
     // Inicializar bitmap
     log_info(logger, "Inicializando bitmap manager: %u bloques", num_blocks);
@@ -55,6 +58,7 @@ void storage_context_destroy(t_storage_context* ctx) {
     
     bitmap_manager_destroy(ctx->bitmap);
     hash_index_destroy(ctx->hash_index);
+    file_tag_lock_manager_destroy();
     free(ctx->punto_montaje);
     free(ctx);
 }
@@ -95,15 +99,20 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
 
     log_info(ctx->logger, "TRUNCATE: %s/%s a %u bytes", file_name, tag_name, new_size);
     
+    // LOCK FILE:TAG al inicio
+    lock_file_tag(file_name, tag_name);
+    
     // Verificar que el Tag exista
     if (!tag_exists(ctx->punto_montaje, file_name, tag_name)) {
         log_error(ctx->logger, "Error: File:Tag '%s/%s' no existe", file_name, tag_name);
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
     // Leer metadata actual
     t_file_tag_metadata* metadata = read_metadata(ctx->punto_montaje, file_name, tag_name, ctx->logger);
     if (!metadata) {
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
@@ -111,6 +120,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
     if (metadata->estado == ESTADO_COMMITED) {
         log_error(ctx->logger, "Error: No se puede truncar un Tag COMMITED");
         file_metadata_destroy(metadata);
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
@@ -128,6 +138,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
             if (physical_block == -1) {
                 log_error(ctx->logger, "No hay bloques físicos libres para asignar");
                 file_metadata_destroy(metadata);
+                unlock_file_tag(file_name, tag_name);
                 return false;
             }
 
@@ -135,6 +146,7 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
             if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, (uint32_t)physical_block, ctx->logger, query_id)) {
                 liberar_bloque(ctx->bitmap, (uint32_t)physical_block, query_id); // Si falla, liberar el bloque reservado
                 file_metadata_destroy(metadata);
+                unlock_file_tag(file_name, tag_name);
                 return false;
             }
             
@@ -187,9 +199,16 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
     
     // Log obligatorio  
     log_info(ctx->logger, "##%u - File Truncado %s:%s - Tamaño: %u", query_id, file_name, tag_name, new_size);
-    
+
+    // Rebuild bitmap para reflejar uso real
+    char physical_dir[512];
+    snprintf(physical_dir, sizeof(physical_dir), "%s/physical_blocks", ctx->punto_montaje);
+    bitmap_rebuild_from_physical_blocks(ctx->bitmap, physical_dir);
     
     file_metadata_destroy(metadata);
+    
+    // UNLOCK FILE:TAG al final
+    unlock_file_tag(file_name, tag_name);
     return true;
 }
 
@@ -226,11 +245,36 @@ static bool copy_directory_recursive(const char* src, const char* dst, t_log* lo
                     return false;
                 }
             } else {
-                // Copiar archivo (hacer hard link)
-                if (link(src_path, dst_path) != 0) {
-                    log_error(logger, "Error al copiar '%s' a '%s': %s", src_path, dst_path, strerror(errno));
-                    closedir(dir);
-                    return false;
+                // metadata.config debe copiarse como archivo nuevo (NO hardlink)
+                if (strcmp(entry->d_name, "metadata.config") == 0) {
+                    FILE* src_file = fopen(src_path, "rb");
+                    if (!src_file) {
+                        log_error(logger, "Error al abrir metadata origen '%s': %s", src_path, strerror(errno));
+                        closedir(dir);
+                        return false;
+                    }
+                    FILE* dst_file = fopen(dst_path, "wb");
+                    if (!dst_file) {
+                        log_error(logger, "Error al crear metadata destino '%s': %s", dst_path, strerror(errno));
+                        fclose(src_file);
+                        closedir(dir);
+                        return false;
+                    }
+                    // Copiar contenido
+                    char buffer[4096];
+                    size_t bytes;
+                    while ((bytes = fread(buffer, 1, sizeof(buffer), src_file)) > 0) {
+                        fwrite(buffer, 1, bytes, dst_file);
+                    }
+                    fclose(src_file);
+                    fclose(dst_file);
+                } else {
+                    // Para otros archivos (logical_blocks/*.dat), hacer hardlink
+                    if (link(src_path, dst_path) != 0) {
+                        log_error(logger, "Error al copiar '%s' a '%s': %s", src_path, dst_path, strerror(errno));
+                        closedir(dir);
+                        return false;
+                    }
                 }
             }
         }
@@ -248,16 +292,21 @@ bool storage_tag_file(t_storage_context* ctx, const char* file_origen,const char
     }
     
     log_info(ctx->logger, "TAG: %s/%s -> %s/%s", file_origen, tag_origen, file_destino, tag_destino);
+
+    // LOCK FILE:TAG origen para proteger durante la copia de links
+    lock_file_tag(file_origen, tag_origen);
     
     // Verificar que el Tag origen exista
     if (!tag_exists(ctx->punto_montaje, file_origen, tag_origen)) {
         log_error(ctx->logger, "Error: Tag origen '%s/%s' no existe", file_origen, tag_origen);
+        unlock_file_tag(file_origen, tag_origen);
         return false;
     }
     
     // Verificar que el Tag destino no exista
     if (tag_exists(ctx->punto_montaje, file_destino, tag_destino)) {
         log_error(ctx->logger, "Error: Tag destino '%s/%s' ya existe", file_destino, tag_destino);
+        unlock_file_tag(file_origen, tag_origen);
         return false;
     }
     
@@ -271,10 +320,12 @@ bool storage_tag_file(t_storage_context* ctx, const char* file_origen,const char
     snprintf(file_dst_path, sizeof(file_dst_path), "%s/files/%s", ctx->punto_montaje, file_destino);
     if (mkdir(file_dst_path, 0755) == -1 && errno != EEXIST) {
         log_error(ctx->logger, "Error creando directorio del archivo destino: %s", strerror(errno));
+        unlock_file_tag(file_origen, tag_origen);
         return false;
     }
     
     if (!copy_directory_recursive(src_path, dst_path, ctx->logger)) {
+        unlock_file_tag(file_origen, tag_origen);
         return false;
     }
     
@@ -288,6 +339,13 @@ bool storage_tag_file(t_storage_context* ctx, const char* file_origen,const char
     
     // Log obligatorio
     log_info(ctx->logger, "##%u - Tag creado %s:%s", query_id, file_destino, tag_destino);
+
+    // Rebuild bitmap tras duplicar hardlinks
+    char physical_dir[512];
+    snprintf(physical_dir, sizeof(physical_dir), "%s/physical_blocks", ctx->punto_montaje);
+    bitmap_rebuild_from_physical_blocks(ctx->bitmap, physical_dir);
+
+    unlock_file_tag(file_origen, tag_origen);
     
     return true;
 }
@@ -301,9 +359,13 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     
     log_info(ctx->logger, "COMMIT: %s/%s", file_name, tag_name);
     
+    // LOCK FILE:TAG al inicio
+    lock_file_tag(file_name, tag_name);
+    
     // Leer metadata
     t_file_tag_metadata* metadata = read_metadata(ctx->punto_montaje, file_name, tag_name, ctx->logger);
     if (!metadata) {
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
@@ -311,6 +373,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     if (metadata->estado == ESTADO_COMMITED) {
         log_info(ctx->logger, "Tag %s/%s ya está COMMITED", file_name, tag_name);
         file_metadata_destroy(metadata);
+        unlock_file_tag(file_name, tag_name);
         return true;
     }
     
@@ -338,6 +401,8 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
         char* hash = string_from_format("%s", crypto_md5(block_data, ctx->block_size));
         
         // Buscar en el índice si existe un bloque con el mismo hash
+        // CRÍTICO: Proteger acceso al hash_index con mutex global
+        pthread_mutex_lock(&ctx->hash_index->mtx);
         int32_t existing_block = hash_index_find_block(ctx->hash_index, hash);
         
         if (existing_block >= 0 && (uint32_t)existing_block != current_physical_block) {
@@ -377,6 +442,9 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
             bloques_nuevos++;
         }
         
+        // Liberar mutex del hash_index
+        pthread_mutex_unlock(&ctx->hash_index->mtx);
+        
         free(hash);
         free(block_data);
     }
@@ -401,6 +469,14 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     }
 
     file_metadata_destroy(metadata);
+
+    // Rebuild bitmap tras deduplicación/commit
+    char physical_dir[512];
+    snprintf(physical_dir, sizeof(physical_dir), "%s/physical_blocks", ctx->punto_montaje);
+    bitmap_rebuild_from_physical_blocks(ctx->bitmap, physical_dir);
+    
+    // UNLOCK FILE:TAG al final
+    unlock_file_tag(file_name, tag_name);
     return true;
 }
 
@@ -555,8 +631,27 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
         usleep(RETARDO_ACCESO_BLOQUE * 1000);
     }
     
+    // Debug: verificar contenido del buffer
+    char preview[64] = {0};
+    uint32_t preview_len = size < 32 ? size : 32;
+    for (uint32_t i = 0; i < preview_len; i++) {
+        unsigned char c = ((unsigned char*)data)[i];
+        if (c >= 32 && c <= 126) {
+            strncat(preview, (char*)&c, 1);
+        } else {
+            strcat(preview, ".");
+        }
+    }
+    log_debug(ctx->logger, "[WRITE_BLOCK] Escribiendo bloque %u con %u bytes: \"%s\"", 
+              logical_block_num, size, preview);
+    
     // Escribir hasta BLOCK_SIZE bytes (rellenar con ceros si es necesario)
-    fwrite(data, 1, size < ctx->block_size ? size : ctx->block_size, f);
+    size_t bytes_written = fwrite(data, 1, size < ctx->block_size ? size : ctx->block_size, f);
+    
+    if (bytes_written != (size < ctx->block_size ? size : ctx->block_size)) {
+        log_error(ctx->logger, "[WRITE_BLOCK] Error: solo se escribieron %zu de %u bytes", 
+                  bytes_written, size < ctx->block_size ? size : ctx->block_size);
+    }
     
     // Rellenar con ceros si size < BLOCK_SIZE
     if (size < ctx->block_size) {
@@ -634,22 +729,28 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
     }
     
     log_info(ctx->logger, "DELETE: %s/%s", file_name, tag_name);
+
+    // LOCK FILE:TAG al inicio
+    lock_file_tag(file_name, tag_name);
     
     // Verificar que no sea initial_file/BASE (protegido)
     if (strcmp(file_name, "initial_file") == 0 && strcmp(tag_name, "BASE") == 0) {
         log_error(ctx->logger, "Error: No se puede eliminar initial_file/BASE (protegido)");
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
     // Verificar que el Tag exista
     if (!tag_exists(ctx->punto_montaje, file_name, tag_name)) {
         log_error(ctx->logger, "Error: Tag '%s/%s' no existe", file_name, tag_name);
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
     // Leer metadata para obtener los bloques
     t_file_tag_metadata* metadata = read_metadata(ctx->punto_montaje, file_name, tag_name, ctx->logger);
     if (!metadata) {
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
@@ -689,16 +790,24 @@ bool storage_delete_tag(t_storage_context* ctx, const char* file_name, const cha
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", tag_path);
     if (system(cmd) != 0) {
         log_error(ctx->logger, "Error al eliminar directorio %s", tag_path);
+        unlock_file_tag(file_name, tag_name);
         return false;
     }
     
     // Sincronizar bitmap
     bitmap_sync_to_disk(ctx->bitmap);
+
+    // Rebuild bitmap tras eliminar links
+    char physical_dir[512];
+    snprintf(physical_dir, sizeof(physical_dir), "%s/physical_blocks", ctx->punto_montaje);
+    bitmap_rebuild_from_physical_blocks(ctx->bitmap, physical_dir);
     
     // Log obligatorio
     log_info(ctx->logger, "##%u - Tag Eliminado %s:%s", query_id, file_name, tag_name);
-    
-    
+
+    // UNLOCK FILE:TAG al final
+    unlock_file_tag(file_name, tag_name);
+
     return true;
 }
 
@@ -736,6 +845,9 @@ bool storage_write_file(t_storage_context* ctx, const char* file_tag, uint32_t o
     
     log_info(ctx->logger, "##WRITE '%s:%s' offset=%u size=%u", file_name, tag_name, offset, size);
     
+    // LOCK FILE:TAG al inicio
+    lock_file_tag(file_name, tag_name);
+    
     // Calcular bloques afectados
     uint32_t start_block = offset / ctx->block_size;
     uint32_t end_block = (offset + size - 1) / ctx->block_size;
@@ -768,6 +880,9 @@ bool storage_write_file(t_storage_context* ctx, const char* file_tag, uint32_t o
     
     free(file_name);
     free(tag_name);
+    
+    // UNLOCK FILE:TAG al final
+    unlock_file_tag(file_name, tag_name);
     return success;
 }
 

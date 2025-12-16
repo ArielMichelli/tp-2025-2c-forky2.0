@@ -951,6 +951,11 @@ else if (peek_res > 0 && op_peek == OP_WORKER_EVICT_ACK)
                     winfo->evict_request_time = 0;
                     winfo->is_busy = false;
                     log_info(logger, "[EVICT_ACK] Worker %u liberado tras ACK", winfo->worker_id);
+                    
+                    // Log obligatorio: Desalojo exitoso por PRIORIDAD
+                    log_info(logger, 
+                        "\x1b[1;32m## Se desaloja la Query %u (%u) del Worker %u - Motivo: PRIORIDAD\x1b[0m",
+                        ack_query_id, sess->priority, winfo->worker_id);
                 }
                 pthread_rwlock_unlock(args->workers_list_rwlock);
             }

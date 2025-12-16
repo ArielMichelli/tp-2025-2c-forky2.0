@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <commons/bitarray.h>
 #include <commons/log.h>
+#include <pthread.h>
 
 /**
  * Estructura que maneja el bitmap del File System.
@@ -15,6 +16,7 @@ typedef struct {
     char* bitmap_path;
     uint32_t num_blocks;
     t_log* logger;
+    pthread_mutex_t mtx;   // Protege acceso al bitarray
 } t_bitmap_manager;
 
 /**
@@ -99,5 +101,8 @@ bool bitmap_sync_to_disk(t_bitmap_manager* manager);
  * @return Cantidad de bloques libres
  */
 uint32_t bitmap_count_free_blocks(t_bitmap_manager* manager);
+
+// Reconstruye el bitmap recorriendo physical_blocks (st_nlink > 1 => usado)
+bool bitmap_rebuild_from_physical_blocks(t_bitmap_manager* manager, const char* physical_blocks_dir);
 
 #endif // BITMAP_MANAGER_H

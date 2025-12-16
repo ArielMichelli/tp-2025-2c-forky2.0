@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <commons/log.h>
+#include <pthread.h>
 #include <commons/collections/dictionary.h>
 
 /**
@@ -14,6 +15,7 @@ typedef struct {
     t_dictionary* hash_to_block;  // hash -> "blockXXXX"
     char* index_path;
     t_log* logger;
+    pthread_mutex_t mtx;           // Protege acceso concurrente al hash index
 } t_hash_index;
 
 /**
