@@ -129,22 +129,17 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
     uint32_t new_blocks = (new_size + ctx->block_size - 1) / ctx->block_size;
     
     if (new_blocks > old_blocks) {
-        // AGRANDAR: Asignar nuevos bloques apuntando reservar bloques libres
+        // AGRANDAR: Asignar nuevos bloques apuntando al bloque físico 0
+        // El bloque 0 contiene el patrón de inicialización (zeros)
+        // Copy-on-Write se activará en WRITE cuando se modifique
         log_info(ctx->logger, "Agrandando de %u a %u bloques", old_blocks, new_blocks);
         
         for (uint32_t i = old_blocks; i < new_blocks; i++) {
-            // Reservar bloque libre del bitmap
-            int physical_block = reservar_bloque_libre(ctx->bitmap, query_id);
-            if (physical_block == -1) {
-                log_error(ctx->logger, "No hay bloques físicos libres para asignar");
-                file_metadata_destroy(metadata);
-                unlock_file_tag(file_name, tag_name);
-                return false;
-            }
+            // Apuntar al bloque físico 0 (sin reservar del bitmap)
+            uint32_t physical_block = 0;
 
-            // Crear hard link 
-            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, (uint32_t)physical_block, ctx->logger, query_id)) {
-                liberar_bloque(ctx->bitmap, (uint32_t)physical_block, query_id); // Si falla, liberar el bloque reservado
+            // Crear hard link al bloque 0
+            if (!create_logical_block_link(ctx->punto_montaje, file_name, tag_name, i, physical_block, ctx->logger, query_id)) {
                 file_metadata_destroy(metadata);
                 unlock_file_tag(file_name, tag_name);
                 return false;
@@ -152,10 +147,10 @@ bool storage_truncate_file(t_storage_context* ctx, const char* file_name, const 
             
             // Agregar bloque a la lista
             uint32_t* block_num = malloc(sizeof(uint32_t));
-            *block_num = (uint32_t)physical_block;
+            *block_num = physical_block;
             list_add(metadata->blocks, block_num);
 
-            log_debug(ctx->logger, "Bloque lógico %u -> bloque físico %d (hard link creado)", i, physical_block);
+            log_debug(ctx->logger, "Bloque lógico %u -> bloque físico %u (hard link al bloque de inicialización)", i, physical_block);
         }
         
     } else if (new_blocks < old_blocks) {
@@ -556,8 +551,9 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     
     uint32_t target_physical_block = current_physical_block;
     
-    if (st.st_nlink > 1) {
-        // Hay múltiples referencias, necesitamos un nuevo bloque físico (Copy-on-Write)
+    // Copy-on-Write: si el bloque tiene múltiples referencias o es el bloque 0 (read-only)
+    if (st.st_nlink > 1 || current_physical_block == 0) {
+        // Hay múltiples referencias o es el bloque de inicialización, necesitamos un nuevo bloque físico (Copy-on-Write)
 
         int32_t new_block = reservar_bloque_libre(ctx->bitmap, query_id);
         if (new_block < 0) {
