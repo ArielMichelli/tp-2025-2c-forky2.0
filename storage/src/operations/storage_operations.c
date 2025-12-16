@@ -458,7 +458,7 @@ bool storage_commit_tag(t_storage_context* ctx, const char* file_name, const cha
     hash_index_sync_to_disk(ctx->hash_index);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Commit de File:Tag %s:%s", query_id, file_name, tag_name);
+    log_info(ctx->logger, "\x1b[33m##%u - Commit de File:Tag %s:%s\x1b[0m", query_id, file_name, tag_name);
     
     // Mostrar estadísticas de deduplicación
     log_info(ctx->logger, "Estadísticas: %d bloques deduplicados, %d bloques nuevos de %d totales", bloques_deduplicados, bloques_nuevos, num_blocks);
@@ -664,7 +664,7 @@ bool storage_write_block(t_storage_context* ctx, const char* file_name, const ch
     fclose(f);
     
      // Log obligatorio
-    log_info(ctx->logger, "##%u - Bloque Lógico Escrito %s:%s - Número de Bloque: %u", query_id, file_name, tag_name, logical_block_num);
+    log_info(ctx->logger, "\x1b[36m##%u - Bloque Lógico Escrito %s:%s - Número de Bloque: %u\x1b[0m", query_id, file_name, tag_name, logical_block_num);
 
     file_metadata_destroy(metadata);
     return true;
@@ -715,7 +715,7 @@ bool storage_read_block(t_storage_context* ctx, const char* file_name, const cha
     fclose(f);
     
     // Log obligatorio
-    log_info(ctx->logger, "##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u", query_id, file_name, tag_name, logical_block_num);
+    log_info(ctx->logger, "\x1b[32m##%u - Bloque Lógico Leído %s:%s - Número de Bloque: %u\x1b[0m", query_id, file_name, tag_name, logical_block_num);
     
     file_metadata_destroy(metadata);
     return true;

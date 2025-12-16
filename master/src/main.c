@@ -372,7 +372,7 @@ void *handle_client_thread(void *arg)
                 t_metadata *m = metadata_create(LOG_CORE);
                 log_info(
                     logger,
-                    "## Se conecta el Worker. <%u>. Cantidad total de Workers: %d",
+                    "\x1b[32m## Se conecta el Worker %u - Cantidad total de Workers: %d\x1b[0m",
                     worker_id,
                     workers_after_increment
                 );
@@ -546,7 +546,7 @@ void *handle_client_thread(void *arg)
                         // Log obligatorio: Finalización de Query
                         log_info(
                             logger,
-                            "## Se terminó la Query %u en el Worker %u",
+                            "\x1b[33m## Se terminó la Query %u en el Worker %u\x1b[0m",
                             completed_session->query_id,
                             client->worker_id
                         );
@@ -719,7 +719,7 @@ void *handle_client_thread(void *arg)
                         // Log obligatorio: Finalización de Query
                         log_info(
                             logger,
-                            "## Se terminó la Query %u en el Worker %u",
+                            "\x1b[33m## Se terminó la Query %u en el Worker %u\x1b[0m",
                             finished_session->query_id,
                                     client->worker_id
                         );
@@ -1633,7 +1633,7 @@ void *aging_thread(void *arg)
                         
                         // Log obligatorio: Cambio de prioridad
                         log_info(logger, 
-                            "##%u Cambio de prioridad: %u - %u",
+                            "## %u Cambio de prioridad: %u - %u",
                             sess->query_id,
                             sess->priority + 1,  // Prioridad anterior
                             sess->priority);     // Prioridad nueva

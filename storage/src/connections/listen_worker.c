@@ -576,7 +576,7 @@ void loop_aceptar_workers(int server_fd, uint32_t block_size, const char* punto_
         }
 
         workers_conectados++;
-        log_info(STORAGE_LOG, "##Se conecta el Worker %u - Cantidad de Workers: %d",
+        log_info(STORAGE_LOG, "\x1b[32m## Se conecta el Worker %u - Cantidad de Workers: %d\x1b[0m",
                  worker_id, workers_conectados);
 
         // respuesta OK + BLOCK_SIZE
